@@ -1,13 +1,17 @@
 package com.letmesleep.app.data.analysis
 
+import com.letmesleep.app.data.db.ConversationEntity
 import com.letmesleep.app.data.db.DecisionLogEntity
 import com.letmesleep.app.data.db.EventDao
 import com.letmesleep.app.data.db.EventEntity
 import com.letmesleep.app.data.db.EventEvidenceEntity
+import com.letmesleep.app.data.db.MessageEntity
 import com.letmesleep.app.data.db.NotificationDao
 import com.letmesleep.app.data.db.RestSessionDao
+import com.letmesleep.app.data.db.RestSessionEntity
 import com.letmesleep.app.data.db.SourcePolicyDao
 import com.letmesleep.app.data.security.TextCipher
+import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.data.settings.AppSettingsRepository
 import com.letmesleep.app.domain.analysis.ContextMessageSnippet
 import com.letmesleep.app.domain.analysis.EventAnalysisRequest
@@ -22,6 +26,7 @@ import com.letmesleep.app.domain.policy.PolicyModeScope
 import com.letmesleep.app.domain.policy.PolicyResolver
 import com.letmesleep.app.domain.policy.PolicyScopeType
 import com.letmesleep.app.domain.policy.PolicyStrategy
+import com.letmesleep.app.domain.policy.ResolvedPolicy
 import com.letmesleep.app.domain.policy.RestMode
 import com.letmesleep.app.domain.policy.SourcePolicyRule
 import com.letmesleep.app.domain.scheduling.WakeAction
@@ -31,6 +36,15 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.util.UUID
+
+data class PreparedMessageAnalysis(
+    val activeSession: RestSessionEntity,
+    val triggerMsg: MessageEntity,
+    val conv: ConversationEntity,
+    val mode: RestMode,
+    val settings: AppSettings,
+    val resolvedPolicy: ResolvedPolicy
+)
 
 class MessageAnalysisPipeline(
     private val notificationDao: NotificationDao,
@@ -52,15 +66,37 @@ class MessageAnalysisPipeline(
         title: String,
         reason: String
     ) -> Unit)? = null
-) {
+) : AnalysisPipelineExecutor {
     suspend fun processNewMessage(messageId: String) {
-        val activeSession = restSessionDao.getActiveSession() ?: return
-        val recentMsgs = notificationDao.observeRecentMessages().first()
-        val triggerMsg = recentMsgs.firstOrNull { it.id == messageId } ?: return
-        val conversations = notificationDao.observeConversations().first()
-        val conv = conversations.firstOrNull { it.id == triggerMsg.conversationId } ?: return
-        val senders = notificationDao.observeSenderAliases().first()
-        val sender = triggerMsg.senderId?.let { sId -> senders.firstOrNull { it.id == sId } }
+        val prepared = prepareTriage(messageId) ?: return
+        executePrepared(prepared)
+    }
+
+    override suspend fun triageMessage(messageId: String): AnalysisTriage? {
+        val prepared = prepareTriage(messageId) ?: return null
+        return AnalysisTriage(
+            messageId = messageId,
+            conversationId = prepared.conv.id,
+            strategy = prepared.resolvedPolicy.strategy,
+            payload = prepared
+        )
+    }
+
+    override suspend fun executeFastPath(triage: AnalysisTriage) {
+        val prepared = triage.payload as? PreparedMessageAnalysis ?: return
+        executePrepared(prepared)
+    }
+
+    override suspend fun executeAiAnalysis(triage: AnalysisTriage) {
+        val prepared = triage.payload as? PreparedMessageAnalysis ?: return
+        executePrepared(prepared)
+    }
+
+    suspend fun prepareTriage(messageId: String): PreparedMessageAnalysis? {
+        val activeSession = restSessionDao.getActiveSession() ?: return null
+        val triggerMsg = notificationDao.getMessageById(messageId) ?: return null
+        val conv = notificationDao.getConversationById(triggerMsg.conversationId) ?: return null
+        val sender = triggerMsg.senderId?.let { notificationDao.getSenderAliasById(it) }
 
         val mode = runCatching { RestMode.valueOf(activeSession.mode) }.getOrDefault(RestMode.NIGHT)
         val settings = settingsRepository.settings.first()
@@ -90,6 +126,24 @@ class MessageAnalysisPipeline(
             mode = mode,
             rules = rules
         )
+        return PreparedMessageAnalysis(
+            activeSession = activeSession,
+            triggerMsg = triggerMsg,
+            conv = conv,
+            mode = mode,
+            settings = settings,
+            resolvedPolicy = resolvedPolicy
+        )
+    }
+
+    suspend fun executePrepared(prepared: PreparedMessageAnalysis) {
+        val activeSession = prepared.activeSession
+        val triggerMsg = prepared.triggerMsg
+        val messageId = triggerMsg.id
+        val conv = prepared.conv
+        val mode = prepared.mode
+        val settings = prepared.settings
+        val resolvedPolicy = prepared.resolvedPolicy
 
         val existingEvent = eventDao.findActiveEventForSessionConversation(activeSession.id, conv.id)
         val eventId = existingEvent?.id ?: UUID.randomUUID().toString()

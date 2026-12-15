@@ -49,6 +49,15 @@ interface NotificationDao {
     @Query("SELECT * FROM conversations WHERE app = :app AND conversationKey = :key LIMIT 1")
     suspend fun findConversation(app: String, key: String): ConversationEntity?
 
+    @Query("SELECT * FROM conversations WHERE app = :app AND displayName = :displayName AND identityConfidence = 'CONFIRMED' LIMIT 1")
+    suspend fun findConfirmedConversationByLabel(app: String, displayName: String): ConversationEntity?
+
+    @Query("UPDATE conversations SET type = :type, identityConfidence = :confidence WHERE id = :conversationId")
+    suspend fun updateConversationType(conversationId: String, type: String, confidence: String)
+
+    @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
+    suspend fun getConversationById(id: String): ConversationEntity?
+
     @Query("SELECT * FROM conversations ORDER BY app, displayName")
     fun observeConversations(): Flow<List<ConversationEntity>>
 
@@ -57,6 +66,9 @@ interface NotificationDao {
 
     @Query("SELECT * FROM sender_aliases WHERE conversationId = :conversationId AND senderKey = :senderKey LIMIT 1")
     suspend fun findSenderAlias(conversationId: String, senderKey: String): SenderAliasEntity?
+
+    @Query("SELECT * FROM sender_aliases WHERE id = :id LIMIT 1")
+    suspend fun getSenderAliasById(id: String): SenderAliasEntity?
 
     @Query("SELECT * FROM sender_aliases")
     fun observeSenderAliases(): Flow<List<SenderAliasEntity>>
@@ -69,6 +81,9 @@ interface NotificationDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: MessageEntity)
+
+    @Query("SELECT * FROM messages WHERE id = :id LIMIT 1")
+    suspend fun getMessageById(id: String): MessageEntity?
 
     @Query("SELECT * FROM messages ORDER BY receivedAtMillis DESC LIMIT 200")
     fun observeRecentMessages(): Flow<List<MessageEntity>>
@@ -224,6 +239,9 @@ interface CoverageGapDao {
 
     @Query("SELECT * FROM coverage_gaps WHERE sessionId = :sessionId ORDER BY startAtMillis DESC")
     fun observeForSession(sessionId: String): Flow<List<CoverageGapEntity>>
+
+    @Query("UPDATE coverage_gaps SET endAtMillis = :endAtMillis WHERE endAtMillis IS NULL")
+    suspend fun closeOpenGaps(endAtMillis: Long)
 
     @Query("DELETE FROM coverage_gaps")
     suspend fun deleteAll()

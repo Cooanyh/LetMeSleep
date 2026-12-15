@@ -60,7 +60,8 @@ class NotificationIngestorImpl(
 
     override fun enqueue(snapshot: NotificationSnapshot) {
         if (snapshot.packageName == selfPackageName) return
-        if (snapshot.isOngoing || snapshot.isGroupSummary) return
+        if (snapshot.isOngoing) return
+        if (snapshot.isGroupSummary && snapshot.messagingStyleMessages.isEmpty()) return
 
         val app = SourceApp.fromPackage(snapshot.packageName)
         val settings = currentSettings.value
@@ -104,6 +105,7 @@ class NotificationIngestorImpl(
         )
 
         val existingConv = notificationDao.findConversation(parsed.sourceApp.name, parsed.conversationKey)
+            ?: notificationDao.findConfirmedConversationByLabel(parsed.sourceApp.name, parsed.conversationLabel)
         val conversationId = existingConv?.id ?: UUID.randomUUID().toString().also { newId ->
             notificationDao.insertConversationIfAbsent(
                 ConversationEntity(

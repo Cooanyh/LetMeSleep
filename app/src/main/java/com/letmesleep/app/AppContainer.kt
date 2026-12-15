@@ -7,6 +7,7 @@ import com.letmesleep.app.data.alarm.AlarmSoundPlayer
 import com.letmesleep.app.data.alarm.OutboxProcessor
 import com.letmesleep.app.data.alarm.TestAlarmController
 import com.letmesleep.app.data.alarm.WakeSchedulerImpl
+import com.letmesleep.app.data.analysis.MessageAnalysisDispatcher
 import com.letmesleep.app.data.analysis.MessageAnalysisPipeline
 import com.letmesleep.app.data.db.LetMeSleepDatabase
 import com.letmesleep.app.data.diagnostics.ListenerConnectionTracker
@@ -81,6 +82,11 @@ class AppContainer(context: Context) {
         }
     )
 
+    val messageAnalysisDispatcher = MessageAnalysisDispatcher(
+        executor = messageAnalysisPipeline,
+        maxConcurrentAiCalls = 3
+    )
+
     val notificationIngestor: NotificationIngestor = NotificationIngestorImpl(
         selfPackageName = appContext.packageName,
         notificationDao = database.notificationDao(),
@@ -90,7 +96,7 @@ class AppContainer(context: Context) {
         listenerTracker = listenerConnectionTracker,
         cipher = cipher,
         onMessagePersisted = { messageId ->
-            messageAnalysisPipeline.processNewMessage(messageId)
+            messageAnalysisDispatcher.enqueue(messageId)
         }
     )
 

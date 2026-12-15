@@ -145,7 +145,7 @@ class NotificationParserTest {
         assertEquals("社团干事群", parsed.conversationLabel)
         assertEquals("副社长", parsed.senderLabel)
         assertEquals("请A组和社长明天10点前确认场地", parsed.content)
-        assertEquals("wechat-v3", parsed.parserVersion)
+        assertEquals("wechat-v4", parsed.parserVersion)
     }
 
     @Test
@@ -183,7 +183,7 @@ class NotificationParserTest {
 
         val parsed = registry.parse(snapshot)
         assertEquals(ConversationType.MINI_PROGRAM, parsed.conversationType)
-        assertEquals("wechat-v3", parsed.parserVersion)
+        assertEquals("wechat-v4", parsed.parserVersion)
     }
 
     @Test
@@ -235,5 +235,136 @@ class NotificationParserTest {
             )
         )
         assertEquals(ConversationType.OFFICIAL_ACCOUNT, oa.conversationType)
+        assertEquals("qq-v3", oa.parserVersion)
+    }
+
+    @Test
+    fun `wechat private message with timestamp or notice prefix stays private`() {
+        val tsMsg = registry.parse(
+            NotificationSnapshot(
+                packageName = "com.tencent.mm",
+                notificationKey = "w-ts",
+                postedAtMillis = 1_700_000_000_000L,
+                title = "[2条] 张三",
+                text = "明天 14:30 记得去会议室",
+                subText = null,
+                bigText = null,
+                conversationTitle = null,
+                isGroupConversation = false
+            )
+        )
+        assertEquals(ConversationType.PRIVATE, tsMsg.conversationType)
+        assertEquals("张三", tsMsg.conversationLabel)
+        assertEquals("张三", tsMsg.senderLabel)
+
+        val noticeMsg = registry.parse(
+            NotificationSnapshot(
+                packageName = "com.tencent.mm",
+                notificationKey = "w-notice",
+                postedAtMillis = 1_700_000_000_000L,
+                title = "李四",
+                text = "温馨提示：记得带学生证",
+                subText = null,
+                bigText = null,
+                conversationTitle = null,
+                isGroupConversation = false
+            )
+        )
+        assertEquals(ConversationType.PRIVATE, noticeMsg.conversationType)
+        assertEquals("李四", noticeMsg.senderLabel)
+    }
+
+    @Test
+    fun `wechat group message strips unread and at-me prefixes from body`() {
+        val parsed = registry.parse(
+            NotificationSnapshot(
+                packageName = "com.tencent.mm",
+                notificationKey = "w-at",
+                postedAtMillis = 1_700_000_000_000L,
+                title = "实验室大群",
+                text = "[3条][有人@我] 导师: 明早九点开组会",
+                subText = null,
+                bigText = null,
+                conversationTitle = "实验室大群",
+                isGroupConversation = true
+            )
+        )
+        assertEquals(ConversationType.GROUP, parsed.conversationType)
+        assertEquals("实验室大群", parsed.conversationLabel)
+        assertEquals("导师", parsed.senderLabel)
+        assertEquals("明早九点开组会", parsed.content)
+    }
+
+    @Test
+    fun `qq unread suffix strips cleanly for stable conversationKey`() {
+        val m1 = registry.parse(
+            NotificationSnapshot(
+                packageName = "com.tencent.mobileqq",
+                notificationKey = "q1",
+                postedAtMillis = 1_700_000_000_000L,
+                title = "计算机一班(3条新消息)",
+                text = "班长: 提交材料",
+                subText = null,
+                bigText = null,
+                conversationTitle = null,
+                isGroupConversation = true
+            )
+        )
+        val m2 = registry.parse(
+            NotificationSnapshot(
+                packageName = "com.tencent.mobileqq",
+                notificationKey = "q2",
+                postedAtMillis = 1_700_000_005_000L,
+                title = "计算机一班(4条新消息)",
+                text = "团支书: 收到",
+                subText = null,
+                bigText = null,
+                conversationTitle = null,
+                isGroupConversation = true
+            )
+        )
+        assertEquals("计算机一班", m1.conversationLabel)
+        assertEquals(m1.conversationKey, m2.conversationKey)
+        assertEquals("班长", m1.senderLabel)
+        assertEquals("团支书", m2.senderLabel)
+    }
+
+    @Test
+    fun `qq generic title resolves group and private cleanly`() {
+        val priv = registry.parse(
+            NotificationSnapshot(
+                packageName = "com.tencent.mobileqq",
+                notificationKey = "q-gen-priv",
+                postedAtMillis = 1_700_000_000_000L,
+                title = "QQ",
+                text = "王五: 在吗？",
+                subText = null,
+                bigText = null,
+                conversationTitle = null,
+                isGroupConversation = false
+            )
+        )
+        assertEquals(ConversationType.PRIVATE, priv.conversationType)
+        assertEquals("王五", priv.conversationLabel)
+        assertEquals("王五", priv.senderLabel)
+        assertEquals("在吗？", priv.content)
+
+        val grp = registry.parse(
+            NotificationSnapshot(
+                packageName = "com.tencent.mobileqq",
+                notificationKey = "q-gen-grp",
+                postedAtMillis = 1_700_000_000_000L,
+                title = "QQ",
+                text = "班级群(班长): 明天8点集合",
+                subText = null,
+                bigText = null,
+                conversationTitle = null,
+                isGroupConversation = false
+            )
+        )
+        assertEquals(ConversationType.GROUP, grp.conversationType)
+        assertEquals("班级群", grp.conversationLabel)
+        assertEquals("班长", grp.senderLabel)
+        assertEquals("明天8点集合", grp.content)
     }
 }

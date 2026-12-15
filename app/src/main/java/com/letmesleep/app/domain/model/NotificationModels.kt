@@ -2,7 +2,7 @@ package com.letmesleep.app.domain.model
 
 enum class SourceApp(val displayName: String, val packageNames: Set<String>) {
     WECHAT("微信", setOf("com.tencent.mm")),
-    QQ("QQ", setOf("com.tencent.mobileqq", "com.tencent.tim")),
+    QQ("QQ", setOf("com.tencent.mobileqq", "com.tencent.tim", "com.tencent.qqlite", "com.tencent.minihd.qq")),
     OTHER("其他应用", emptySet());
 
     companion object {
