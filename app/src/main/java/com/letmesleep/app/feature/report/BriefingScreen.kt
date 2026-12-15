@@ -1,8 +1,11 @@
 package com.letmesleep.app.feature.report
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,12 +27,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Rule
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NightsStay
-import androidx.compose.material.icons.filled.Rule
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -61,9 +67,11 @@ import com.letmesleep.app.ui.components.IosInsetDivider
 import com.letmesleep.app.ui.components.IosSettingsRow
 import com.letmesleep.app.ui.components.NocturneGlassCard
 import com.letmesleep.app.ui.components.NocturneQuickChip
+import com.letmesleep.app.ui.components.RotatingChevron
 import com.letmesleep.app.ui.components.UiFormatters
 import com.letmesleep.app.ui.theme.IosPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -97,6 +105,10 @@ fun BriefingScreen(
         recentSessions.firstOrNull { it.id == selectedSessionId } ?: recentSessions.firstOrNull()
     }
 
+    val sessionMessages by (activeDisplaySession?.let {
+        container.database.notificationDao().observeMessagesForSession(it.id)
+    } ?: flowOf(emptyList())).collectAsState(initial = emptyList())
+
     val events = remember(activeDisplaySession?.id, allEvents) {
         val sid = activeDisplaySession?.id
         if (sid == null) allEvents else allEvents.filter { it.sessionId == sid }
@@ -110,9 +122,30 @@ fun BriefingScreen(
         if (sid == null) allGaps else allGaps.filter { it.sessionId == sid }
     }
 
+    val latestDecisionByEvent = remember(decisions) {
+        decisions.groupBy { it.eventId }.mapValues { (_, list) -> list.first() }
+    }
+
+    val actionableEvents = remember(events, latestDecisionByEvent) {
+        events.filter { ev ->
+            val dec = latestDecisionByEvent[ev.id]
+            ev.requiresUser == "YES" ||
+                ev.risk in setOf("CRITICAL", "HIGH", "MEDIUM") ||
+                (dec != null && dec.action.contains("WAKE") && !dec.action.contains("IGNORE"))
+        }
+    }
+    val mutedEvents = remember(events, actionableEvents) {
+        val actionIds = actionableEvents.map { it.id }.toSet()
+        events.filter { it.id !in actionIds }
+    }
+    val wakeTriggeredCount = remember(decisions) {
+        decisions.count { it.action == "WAKE_IMMEDIATE" || it.action == "SCHEDULE_WAKE" }
+    }
+
     var selectedEvent by remember { mutableStateOf<EventEntity?>(null) }
     var selectedDecision by remember { mutableStateOf<DecisionLogEntity?>(null) }
     var selectedGap by remember { mutableStateOf<CoverageGapEntity?>(null) }
+    var expandDecisionLogs by remember { mutableStateOf(false) }
 
     val activeEvidenceEventId = selectedEvent?.id ?: selectedDecision?.eventId
     var evidenceItems by remember { mutableStateOf<List<EvidencePreviewItem>>(emptyList()) }
@@ -127,7 +160,26 @@ fun BriefingScreen(
             evidenceItems = emptyList()
         } else {
             evidenceItems = withContext(Dispatchers.IO) {
-                val msgs = container.database.eventDao().getEvidenceMessagesForEvent(eid)
+                var msgs = container.database.eventDao().getEvidenceMessagesForEvent(eid)
+                // Fallback for historical events whose evidence links were cleared by pre-fix REPLACE upserts
+                if (msgs.isEmpty()) {
+                    val ev = selectedEvent ?: container.database.eventDao().getEventById(eid)
+                    if (ev != null) {
+                        val sessionStart = activeDisplaySession?.startAtMillis ?: 0L
+                        msgs = if (sessionStart > 0L) {
+                            container.database.notificationDao()
+                                .getRecentMessagesForConversationSince(ev.conversationId, sessionStart)
+                                .sortedBy { it.receivedAtMillis }
+                        } else {
+                            emptyList()
+                        }
+                        if (msgs.isEmpty()) {
+                            msgs = container.database.notificationDao()
+                                .getRecentMessagesForConversation(ev.conversationId)
+                                .sortedBy { it.receivedAtMillis }
+                        }
+                    }
+                }
                 msgs.map { m ->
                     EvidencePreviewItem(
                         senderLabel = m.senderLabel,
@@ -141,9 +193,7 @@ fun BriefingScreen(
 
     if (selectedEvent != null) {
         val ev = selectedEvent!!
-        val latestDecisionForEvent = remember(ev.id, decisions) {
-            decisions.firstOrNull { it.eventId == ev.id }
-        }
+        val latestDecisionForEvent = latestDecisionByEvent[ev.id]
         val completionFriendly = UiFormatters.formatIsoToFriendlyLocal(ev.completionDeadlineAtIso)
         val interventionFriendly = UiFormatters.formatIsoToFriendlyLocal(ev.interventionDeadlineAtIso)
 
@@ -243,7 +293,7 @@ fun BriefingScreen(
                 EvidenceSection(evidenceItems = evidenceItems)
 
                 Text(
-                    text = "最近更新于 ${timeFmt.format(Date(ev.updatedAtMillis))} · 第 ${ev.revision} 次上下文更新",
+                    text = "最近更新于 ${timeFmt.format(Date(ev.updatedAtMillis))}",
                     style = MaterialTheme.typography.labelSmall,
                     color = IosPalette.LabelTertiary
                 )
@@ -345,7 +395,7 @@ fun BriefingScreen(
                         verticalAlignment = Alignment.Top
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Rule,
+                            imageVector = Icons.AutoMirrored.Filled.Rule,
                             contentDescription = null,
                             tint = IosPalette.Green,
                             modifier = Modifier.size(18.dp)
@@ -420,8 +470,8 @@ fun BriefingScreen(
     ) {
         item {
             Column(modifier = Modifier.padding(horizontal = 4.dp)) {
-                Text("简报", style = MaterialTheme.typography.headlineMedium, color = IosPalette.LabelPrimary)
-                Text("休息总结、唤醒依据与安全覆盖状态", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
+                Text("休息简报", style = MaterialTheme.typography.headlineMedium, color = IosPalette.LabelPrimary)
+                Text("醒来后 3 秒看懂：重点待办、拦下的消息与安全状态", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
             }
         }
 
@@ -463,7 +513,7 @@ fun BriefingScreen(
                                     color = IosPalette.IceBlue
                                 )
                                 Text(
-                                    text = "在首页开启一次休息后即可查看总结",
+                                    text = "在首页开启一次休息后即可查看简报",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = IosPalette.LabelSecondary
                                 )
@@ -472,17 +522,33 @@ fun BriefingScreen(
                             val endMs = session.actualEndAtMillis ?: System.currentTimeMillis()
                             val durationText = UiFormatters.formatDurationChinese(endMs - session.startAtMillis)
                             val isHealthy = session.state != "DEGRADED" && session.state != "FAILED"
+                            val secretaryHeadline = when {
+                                actionableEvents.isNotEmpty() ->
+                                    "本次休息有 ${actionableEvents.size} 件需要你关注的事项"
+                                sessionMessages.isNotEmpty() ->
+                                    "睡得很安稳，已为你安静拦下 ${sessionMessages.size} 条非紧急消息"
+                                else ->
+                                    "休息期间安稳无扰，未收到需要处理的消息"
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "${UiFormatters.formatRestMode(session.mode)} · ${UiFormatters.formatGuardMode(session.guardMode)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = IosPalette.IceBlue
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = secretaryHeadline,
                                         style = MaterialTheme.typography.titleMedium,
                                         color = IosPalette.LabelPrimary
                                     )
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = "时长 $durationText · 开始 ${timeFmt.format(Date(session.startAtMillis))}",
                                         style = MaterialTheme.typography.bodySmall,
@@ -503,35 +569,10 @@ fun BriefingScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
-                            SummaryCounter("分析事件", events.size, IosPalette.AccentBlue)
-                            SummaryCounter("唤醒决策", decisions.size, IosPalette.IceBlue)
-                            SummaryCounter("覆盖缺口", gaps.size, if (gaps.isEmpty()) IosPalette.Green else IosPalette.Red)
+                            SummaryCounter("拦下消息", sessionMessages.size, IosPalette.IceBlue)
+                            SummaryCounter("需你关注", actionableEvents.size, if (actionableEvents.isEmpty()) IosPalette.Green else IosPalette.Amber)
+                            SummaryCounter("触发唤醒", wakeTriggeredCount, if (wakeTriggeredCount == 0) IosPalette.LabelSecondary else IosPalette.Red)
                         }
-                    }
-                }
-            }
-        }
-
-        if (activeDisplaySession != null && events.isEmpty() && gaps.isEmpty()) {
-            item {
-                NocturneGlassCard(cornerRadiusDp = 18) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        CompactStatusBadge(
-                            text = "安稳无扰",
-                            icon = Icons.Default.CheckCircle,
-                            color = IosPalette.Green
-                        )
-                        Text(
-                            text = "本次休息期间未发现需要本人紧急介入的事件，也无值守覆盖缺口。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = IosPalette.LabelSecondary
-                        )
                     }
                 }
             }
@@ -540,7 +581,7 @@ fun BriefingScreen(
         if (gaps.isNotEmpty()) {
             item {
                 IosGroupedSection(
-                    header = "未覆盖与异常降级 (${gaps.size})",
+                    header = "异常提醒与未覆盖时段 (${gaps.size})",
                     footer = "点击可查看完整异常详情"
                 ) {
                     gaps.take(5).forEachIndexed { idx, gap ->
@@ -562,99 +603,100 @@ fun BriefingScreen(
 
         item {
             IosGroupedSection(
-                header = "事件与待处理事项 (${events.size})",
-                footer = if (events.isNotEmpty()) "点击任意事件可查看完整 AI 分析与原始微信/QQ消息" else null
+                header = "需要你处理 (${actionableEvents.size})",
+                footer = if (actionableEvents.isNotEmpty()) "点击任意卡片可查看完整 AI 依据与原始微信/QQ消息" else null
             ) {
-                if (events.isEmpty()) {
-                    IosSettingsRow(title = "暂无事件记录")
+                if (actionableEvents.isEmpty()) {
+                    IosSettingsRow(
+                        icon = Icons.Default.CheckCircle,
+                        iconTint = IosPalette.Green,
+                        title = "暂无需要你紧急处理的事项",
+                        subtitle = "休息期间没有发现高风险或需本人介入的消息"
+                    )
                 } else {
-                    events.forEachIndexed { idx, ev ->
+                    actionableEvents.forEachIndexed { idx, ev ->
                         if (idx > 0) IosInsetDivider()
-                        val deadlineText = UiFormatters.formatIsoToFriendlyLocal(ev.completionDeadlineAtIso)
-                        val needUserText = UiFormatters.formatRequiresUser(ev.requiresUser)
-                        val reasonPreview = UiFormatters.humanizeText(ev.reason)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { selectedEvent = ev }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = ev.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = IosPalette.LabelPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = UiFormatters.formatRiskLabel(ev.risk),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = riskColor(ev.risk)
-                                    )
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = "查看细则",
-                                        tint = IosPalette.LabelTertiary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = reasonPreview,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = IosPalette.LabelSecondary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (deadlineText != null) "$needUserText · 截止 $deadlineText" else needUserText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (deadlineText != null) IosPalette.Amber else IosPalette.LabelTertiary
-                            )
+                        val dec = latestDecisionByEvent[ev.id]
+                        val statusLine = if (dec != null) {
+                            UiFormatters.friendlyDecisionSummary(dec.action, dec.targetWakeAtMillis)
+                        } else {
+                            UiFormatters.formatRequiresUser(ev.requiresUser)
                         }
+                        BriefingEventItemRow(
+                            event = ev,
+                            statusLine = statusLine,
+                            onClick = { selectedEvent = ev }
+                        )
                     }
                 }
             }
         }
 
-        item {
-            IosGroupedSection(
-                header = "唤醒与决策时间线 (${decisions.size})",
-                footer = if (decisions.isNotEmpty()) "点击任意决策可查看算时过程、命中规则与原消息" else null
-            ) {
-                if (decisions.isEmpty()) {
-                    IosSettingsRow(title = "暂无决策记录")
-                } else {
-                    decisions.take(15).forEachIndexed { idx, log ->
+        if (mutedEvents.isNotEmpty()) {
+            item {
+                IosGroupedSection(
+                    header = "已为你静默拦下 (${mutedEvents.size})",
+                    footer = "以下事项无需打扰睡眠，点击仍可查看原消息"
+                ) {
+                    mutedEvents.forEachIndexed { idx, ev ->
                         if (idx > 0) IosInsetDivider()
-                        val parsed = UiFormatters.parseDecisionParts(log.reason)
-                        val actionTitle = buildString {
-                            append(UiFormatters.formatWakeAction(log.action))
-                            if (log.targetWakeAtMillis != null && log.action.contains("WAKE")) {
-                                append(" · ")
-                                append(clockOnlyFmt.format(Date(log.targetWakeAtMillis)))
+                        val dec = latestDecisionByEvent[ev.id]
+                        val statusLine = if (dec != null) {
+                            UiFormatters.friendlyDecisionSummary(dec.action, dec.targetWakeAtMillis)
+                        } else {
+                            "已静默归档"
+                        }
+                        BriefingEventItemRow(
+                            event = ev,
+                            statusLine = statusLine,
+                            onClick = { selectedEvent = ev }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (decisions.isNotEmpty()) {
+            item {
+                IosGroupedSection(
+                    header = "决策明细与审计日志",
+                    footer = if (expandDecisionLogs) "点击任意记录可查看完整算时过程、命中规则与原消息" else null
+                ) {
+                    IosSettingsRow(
+                        icon = Icons.Default.History,
+                        iconTint = IosPalette.LabelSecondary,
+                        title = if (expandDecisionLogs) "收起完整决策流水" else "展开查看全部 ${decisions.size} 条决策明细",
+                        subtitle = "包含 AI 分析、算时过程与规则命中记录",
+                        onClick = { expandDecisionLogs = !expandDecisionLogs },
+                        trailing = { RotatingChevron(expanded = expandDecisionLogs) }
+                    )
+                    AnimatedVisibility(
+                        visible = expandDecisionLogs,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column {
+                            decisions.take(20).forEach { log ->
+                                IosInsetDivider()
+                                val parsed = UiFormatters.parseDecisionParts(log.reason)
+                                val actionTitle = buildString {
+                                    append(UiFormatters.formatWakeAction(log.action))
+                                    if (log.targetWakeAtMillis != null && log.action.contains("WAKE")) {
+                                        append(" · ")
+                                        append(clockOnlyFmt.format(Date(log.targetWakeAtMillis)))
+                                    }
+                                }
+                                IosSettingsRow(
+                                    icon = Icons.Default.Alarm,
+                                    iconTint = if (log.action.contains("WAKE")) IosPalette.Amber else IosPalette.AccentBlue,
+                                    title = actionTitle,
+                                    subtitle = parsed.aiAnalysis,
+                                    valueText = timeFmt.format(Date(log.createdAtMillis)),
+                                    showChevron = true,
+                                    onClick = { selectedDecision = log }
+                                )
                             }
                         }
-                        IosSettingsRow(
-                            icon = Icons.Default.Alarm,
-                            iconTint = if (log.action.contains("WAKE")) IosPalette.Amber else IosPalette.AccentBlue,
-                            title = actionTitle,
-                            subtitle = parsed.aiAnalysis,
-                            valueText = timeFmt.format(Date(log.createdAtMillis)),
-                            showChevron = true,
-                            onClick = { selectedDecision = log }
-                        )
                     }
                 }
             }
@@ -663,8 +705,68 @@ fun BriefingScreen(
 }
 
 @Composable
+private fun BriefingEventItemRow(
+    event: EventEntity,
+    statusLine: String,
+    onClick: () -> Unit
+) {
+    val deadlineText = UiFormatters.formatIsoToFriendlyLocal(event.completionDeadlineAtIso)
+    val reasonPreview = UiFormatters.humanizeText(event.reason)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = event.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = IosPalette.LabelPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = UiFormatters.formatRiskLabel(event.risk),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = riskColor(event.risk)
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "查看细则",
+                    tint = IosPalette.LabelTertiary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Text(
+            text = reasonPreview,
+            style = MaterialTheme.typography.bodySmall,
+            color = IosPalette.LabelSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = if (deadlineText != null) "$statusLine · 截止 $deadlineText" else statusLine,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (deadlineText != null) IosPalette.Amber else IosPalette.IceBlue
+        )
+    }
+}
+
+@Composable
 private fun EvidenceSection(evidenceItems: List<EvidencePreviewItem>) {
-    IosGroupedSection(header = "关联原始消息 (${evidenceItems.size})") {
+    IosGroupedSection(header = "关联原始微信/QQ消息 (${evidenceItems.size})") {
         if (evidenceItems.isEmpty()) {
             IosSettingsRow(title = "暂无关联原始消息")
         } else {
