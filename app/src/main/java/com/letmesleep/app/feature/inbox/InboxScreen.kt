@@ -5,6 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,9 +45,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.letmesleep.app.AppContainer
+import com.letmesleep.app.R
 import com.letmesleep.app.data.db.SourcePolicyEntity
 import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.domain.model.ContentVisibility
@@ -402,18 +407,31 @@ fun InboxScreen(
         if (grouped.isEmpty()) {
             item {
                 IosGroupedSection {
-                    Column(modifier = Modifier.padding(20.dp)) {
-                        Text(
-                            text = if (messages.isEmpty()) "暂无已归档通知" else "当前筛选下暂无消息",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = IosPalette.LabelPrimary
+                    Row(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.brand_cat_moon),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(14.dp))
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "在「首页 → 系统能力与权限诊断」授予通知访问权限后，向本机微信或 QQ 发送测试消息即可在此查看解析结果，并可一键为会话设置值守规则。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = IosPalette.LabelSecondary
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (messages.isEmpty()) "暂无已归档通知" else "当前筛选下暂无消息",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = IosPalette.LabelPrimary
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "在「首页 → 系统能力与权限诊断」授予通知访问权限后，向本机微信或 QQ 发送测试消息即可在此查看解析结果，并可一键为会话设置值守规则。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = IosPalette.LabelSecondary
+                            )
+                        }
                     }
                 }
             }

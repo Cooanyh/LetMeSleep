@@ -60,6 +60,7 @@ import com.letmesleep.app.AppContainer
 import com.letmesleep.app.domain.model.AiProviderStatus
 import com.letmesleep.app.domain.model.CapabilityStatus
 import com.letmesleep.app.domain.model.ListenerConnectionState
+import com.letmesleep.app.ui.components.AnimatedIntCounter
 import com.letmesleep.app.ui.components.CompactStatusBadge
 import com.letmesleep.app.ui.components.IosGroupedSection
 import com.letmesleep.app.ui.components.IosInsetDivider
@@ -161,11 +162,23 @@ fun DiagnosticsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (health.canStartRealGuard) "真实值守已就绪 ($readyCount/6)" else "核心能力就绪度 ($readyCount/6)",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = IosPalette.LabelPrimary
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = if (health.canStartRealGuard) "真实值守已就绪 (" else "核心能力就绪度 (",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = IosPalette.LabelPrimary
+                                )
+                                AnimatedIntCounter(
+                                    targetValue = readyCount,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (health.canStartRealGuard) IosPalette.Green else IosPalette.Amber
+                                )
+                                Text(
+                                    text = "/6)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = IosPalette.LabelPrimary
+                                )
+                            }
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = lastCapturedAt?.let { "最近捕获 ${timeFormat.format(Date(it))}" } ?: "尚无通知捕获记录",

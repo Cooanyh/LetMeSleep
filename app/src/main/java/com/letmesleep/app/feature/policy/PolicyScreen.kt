@@ -58,6 +58,7 @@ import com.letmesleep.app.ui.components.IosInsetDivider
 import com.letmesleep.app.ui.components.IosSegmentedControl
 import com.letmesleep.app.ui.components.IosSettingsRow
 import com.letmesleep.app.ui.components.NocturneGlassCard
+import com.letmesleep.app.ui.components.NocturneStaggerItem
 import com.letmesleep.app.ui.components.UiFormatters
 import com.letmesleep.app.ui.theme.IosPalette
 import kotlinx.coroutines.launch
@@ -331,17 +332,19 @@ fun PolicyScreen(
         }
 
         item {
-            NocturneGlassCard(cornerRadiusDp = 16) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text("优先级覆盖顺序", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
-                    Text(
-                        text = "群内发信人  >  指定会话  >  应用  >  全局默认",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = IosPalette.IceBlue
-                    )
+            NocturneStaggerItem(index = 0) {
+                NocturneGlassCard(cornerRadiusDp = 16) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("优先级覆盖顺序", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
+                        Text(
+                            text = "群内发信人  >  指定会话  >  应用  >  全局默认",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = IosPalette.IceBlue
+                        )
+                    }
                 }
             }
         }

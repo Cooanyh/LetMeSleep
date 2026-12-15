@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -359,6 +360,16 @@ private fun SlideToStopBar(
         animationSpec = if (isDragging) snap() else spring(dampingRatio = 0.72f, stiffness = 420f),
         label = "slide_thumb_offset"
     )
+    val chevronTransition = rememberInfiniteTransition(label = "slide_chevrons")
+    val chevronPhase by chevronTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "chevron_wave"
+    )
 
     BoxWithConstraints(
         modifier = modifier
@@ -379,12 +390,29 @@ private fun SlideToStopBar(
         val maxDragPx = with(density) { (maxWidth - thumbSizeDp).toPx().coerceAtLeast(1f) }
         val progress = (animatedOffset / maxDragPx).coerceIn(0f, 1f)
 
-        Text(
-            text = if (completed) "已停止" else "向右滑动停止闹钟",
-            style = MaterialTheme.typography.labelLarge,
-            color = Color.White.copy(alpha = (1f - progress * 1.2f).coerceIn(0.2f, 1f)),
-            modifier = Modifier.align(Alignment.Center)
-        )
+        Row(
+            modifier = Modifier.align(Alignment.Center),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = if (completed) "已停止" else "向右滑动停止闹钟",
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White.copy(alpha = (1f - progress * 1.2f).coerceIn(0.2f, 1f))
+            )
+            if (!completed) {
+                for (i in 0 until 3) {
+                    val dist = kotlin.math.abs(((chevronPhase - i + 3f) % 3f) - 0.5f)
+                    val waveAlpha = (1f - dist).coerceIn(0.25f, 1f) * (1f - progress * 1.3f).coerceIn(0f, 1f)
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = waveAlpha),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
 
         Box(
             modifier = Modifier
