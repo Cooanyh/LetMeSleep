@@ -52,6 +52,23 @@ data class SystemHealthSnapshot(
             exactAlarm == CapabilityStatus.GRANTED &&
             dndPolicyAccess == CapabilityStatus.GRANTED &&
             alarmChannelReady
+
+    companion object {
+        fun placeholder(): SystemHealthSnapshot = SystemHealthSnapshot(
+            notificationListenerState = ListenerConnectionState.NOT_GRANTED,
+            postNotifications = CapabilityStatus.DENIED,
+            exactAlarm = CapabilityStatus.DENIED,
+            fullScreenIntent = CapabilityStatus.NOT_APPLICABLE,
+            dndPolicyAccess = CapabilityStatus.DENIED,
+            appOwnedDndRule = AppDndRuleStatus.DISABLED,
+            alarmChannelReady = false,
+            alarmChannelDetail = "正在检测...",
+            aiProviderStatus = AiProviderStatus.NOT_CONFIGURED,
+            lastCapturedAtMillis = null,
+            overallHealth = OverallHealth.UNKNOWN,
+            blockingReasons = emptyList()
+        )
+    }
 }
 
 data class NotificationSampleItem(
