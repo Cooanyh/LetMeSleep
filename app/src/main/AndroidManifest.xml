@@ -15,6 +15,8 @@
         <package android:name="com.tencent.mm" />
         <package android:name="com.tencent.mobileqq" />
         <package android:name="com.tencent.tim" />
+        <package android:name="com.tencent.qqlite" />
+        <package android:name="com.tencent.minihd.qq" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

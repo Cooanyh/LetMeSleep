@@ -15,7 +15,7 @@ interface NotificationParser {
 }
 
 class WeChatNotificationParser : NotificationParser {
-    override val parserVersion: String = "wechat-v3"
+    override val parserVersion: String = "wechat-v4"
 
     override fun supports(packageName: String): Boolean = packageName == "com.tencent.mm"
 
@@ -36,20 +36,20 @@ class WeChatNotificationParser : NotificationParser {
 
         val convTitle = snapshot.conversationTitle?.trim()?.takeIf { it.isNotEmpty() }
         val cleanedTitle = stripUnreadPrefix(rawTitle)
+        val cleanedBody = stripWeChatBodyPrefixes(effectiveBody)
 
         val isMiniProgram = WECHAT_MINI_PROGRAM_MARKERS.any {
-            cleanedTitle.contains(it) || effectiveBody.contains(it)
+            cleanedTitle.contains(it) || cleanedBody.contains(it)
         }
         val isOfficialAccount = !isMiniProgram && WECHAT_OFFICIAL_MARKERS.any {
-            cleanedTitle.contains(it) || effectiveBody.contains(it)
+            cleanedTitle.contains(it) || cleanedBody.contains(it)
         }
 
-        // Detect group vs private (supports single un-folded group message like "发信人: 内容")
+        // Detect group vs private: do not classify multi-unread private chat "[2条] 张三" as group
         val isGroup = !isMiniProgram && !isOfficialAccount && (
             snapshot.isGroupConversation ||
                 convTitle != null ||
-                GROUP_PREFIX_REGEX.containsMatchIn(rawTitle) ||
-                (!isHiddenPlaceholder && hasLikelySenderPrefix(effectiveBody))
+                (!isHiddenPlaceholder && hasLikelySenderPrefix(cleanedBody))
             )
 
         val (conversationType, conversationLabel) = when {
@@ -64,17 +64,17 @@ class WeChatNotificationParser : NotificationParser {
         // Extract sender in group chat: "发信人: 正文" or MessagingStyle sender
         var senderLabel = "未知发信人"
         var senderConfidence = IdentityConfidence.UNKNOWN
-        var finalContent = effectiveBody
+        var finalContent = cleanedBody
 
         if (styleLast?.sender?.isNotBlank() == true) {
-            senderLabel = styleLast.sender.trim()
+            senderLabel = stripWeChatBodyPrefixes(styleLast.sender.trim())
             // Display name only, never verified account ID across groups
             senderConfidence = IdentityConfidence.INFERRED
         } else if (conversationType == ConversationType.GROUP && !isHiddenPlaceholder) {
-            val colonIdx = indexOfSenderColon(effectiveBody)
+            val colonIdx = indexOfSenderColon(cleanedBody)
             if (colonIdx > 0 && colonIdx < 32) {
-                senderLabel = effectiveBody.substring(0, colonIdx).trim()
-                finalContent = effectiveBody.substring(colonIdx + 1).trim()
+                senderLabel = cleanedBody.substring(0, colonIdx).trim()
+                finalContent = cleanedBody.substring(colonIdx + 1).trim()
                 senderConfidence = IdentityConfidence.INFERRED
             }
         } else if (conversationType in setOf(ConversationType.PRIVATE, ConversationType.OFFICIAL_ACCOUNT, ConversationType.MINI_PROGRAM) && cleanedTitle.isNotEmpty()) {
@@ -132,10 +132,10 @@ class WeChatNotificationParser : NotificationParser {
 }
 
 class QqNotificationParser : NotificationParser {
-    override val parserVersion: String = "qq-v2"
+    override val parserVersion: String = "qq-v3"
 
     override fun supports(packageName: String): Boolean =
-        packageName == "com.tencent.mobileqq" || packageName == "com.tencent.tim"
+        SourceApp.fromPackage(packageName) == SourceApp.QQ
 
     override fun parse(snapshot: NotificationSnapshot): ParsedNotification {
         val rawTitle = snapshot.title?.trim().orEmpty()
@@ -147,27 +147,46 @@ class QqNotificationParser : NotificationParser {
             HIDDEN_PATTERNS.any { it.containsMatchIn(effectiveBody) }
 
         val convTitle = snapshot.conversationTitle?.trim()?.takeIf { it.isNotEmpty() }
-        val cleanedTitle = stripUnreadPrefix(rawTitle)
+            ?.let { stripQqUnreadSuffix(stripUnreadPrefix(it)) }
+        val cleanedTitle = stripQqUnreadSuffix(stripUnreadPrefix(rawTitle))
+        val cleanedBody = stripWeChatBodyPrefixes(effectiveBody)
 
         val isMiniProgram = QQ_MINI_PROGRAM_MARKERS.any {
-            cleanedTitle.contains(it) || effectiveBody.contains(it)
+            cleanedTitle.contains(it) || cleanedBody.contains(it)
         }
         val isOfficialAccount = !isMiniProgram && QQ_OFFICIAL_MARKERS.any {
-            cleanedTitle.contains(it) || effectiveBody.contains(it)
+            cleanedTitle.contains(it) || cleanedBody.contains(it)
         }
 
-        // QQ group notifications often format title as "群名" and text as "发信人: 消息" or title "群名(人数)"
-        val isGroup = !isMiniProgram && !isOfficialAccount && (
+        val isGenericAppTitle = cleanedTitle.equals("QQ", ignoreCase = true) ||
+            cleanedTitle.equals("TIM", ignoreCase = true)
+        val genericGroupMatch = if (isGenericAppTitle && convTitle == null && !isHiddenPlaceholder) {
+            QQ_GENERIC_GROUP_BODY_REGEX.matchEntire(cleanedBody)
+        } else {
+            null
+        }
+        val genericPrivateHasSender = isGenericAppTitle &&
+            convTitle == null &&
+            genericGroupMatch == null &&
+            !isHiddenPlaceholder &&
+            hasLikelySenderPrefix(cleanedBody)
+
+        val isGroup = !isMiniProgram && !isOfficialAccount && !genericPrivateHasSender && (
             snapshot.isGroupConversation ||
                 convTitle != null ||
-                QQ_GROUP_COUNT_REGEX.containsMatchIn(cleanedTitle) ||
-                (!isHiddenPlaceholder && hasLikelySenderPrefix(effectiveBody))
+                genericGroupMatch != null ||
+                (!isHiddenPlaceholder && hasLikelySenderPrefix(cleanedBody))
             )
 
         val (conversationType, conversationLabel) = when {
             isMiniProgram -> ConversationType.MINI_PROGRAM to (cleanedTitle.ifEmpty { "QQ小程序/服务通知" })
             isOfficialAccount -> ConversationType.OFFICIAL_ACCOUNT to (cleanedTitle.ifEmpty { "QQ公众号/服务号" })
-            isGroup && convTitle != null -> ConversationType.GROUP to stripUnreadPrefix(convTitle)
+            genericGroupMatch != null -> ConversationType.GROUP to genericGroupMatch.groupValues[1].trim()
+            genericPrivateHasSender -> {
+                val idx = indexOfSenderColon(cleanedBody)
+                ConversationType.PRIVATE to cleanedBody.substring(0, idx).trim()
+            }
+            isGroup && convTitle != null -> ConversationType.GROUP to convTitle
             isGroup && cleanedTitle.isNotEmpty() -> ConversationType.GROUP to cleanedTitle
             cleanedTitle.isNotEmpty() -> ConversationType.PRIVATE to cleanedTitle
             else -> ConversationType.UNKNOWN to "未知QQ会话"
@@ -175,20 +194,29 @@ class QqNotificationParser : NotificationParser {
 
         var senderLabel = "未知"
         var senderConfidence = IdentityConfidence.UNKNOWN
-        var finalContent = effectiveBody
+        var finalContent = cleanedBody
 
         if (styleLast?.sender?.isNotBlank() == true) {
             senderLabel = styleLast.sender.trim()
             senderConfidence = IdentityConfidence.INFERRED
+        } else if (genericGroupMatch != null) {
+            senderLabel = genericGroupMatch.groupValues[2].trim()
+            finalContent = genericGroupMatch.groupValues[3].trim()
+            senderConfidence = IdentityConfidence.INFERRED
+        } else if (genericPrivateHasSender) {
+            val idx = indexOfSenderColon(cleanedBody)
+            senderLabel = cleanedBody.substring(0, idx).trim()
+            finalContent = cleanedBody.substring(idx + 1).trim()
+            senderConfidence = IdentityConfidence.INFERRED
         } else if (conversationType == ConversationType.GROUP && !isHiddenPlaceholder) {
-            val colonIdx = indexOfSenderColon(effectiveBody)
+            val colonIdx = indexOfSenderColon(cleanedBody)
             if (colonIdx > 0 && colonIdx < 32) {
-                senderLabel = effectiveBody.substring(0, colonIdx).trim()
-                finalContent = effectiveBody.substring(colonIdx + 1).trim()
+                senderLabel = cleanedBody.substring(0, colonIdx).trim()
+                finalContent = cleanedBody.substring(colonIdx + 1).trim()
                 senderConfidence = IdentityConfidence.INFERRED
             }
-        } else if (conversationType in setOf(ConversationType.PRIVATE, ConversationType.OFFICIAL_ACCOUNT, ConversationType.MINI_PROGRAM) && cleanedTitle.isNotEmpty()) {
-            senderLabel = cleanedTitle
+        } else if (conversationType in setOf(ConversationType.PRIVATE, ConversationType.OFFICIAL_ACCOUNT, ConversationType.MINI_PROGRAM) && conversationLabel.isNotEmpty()) {
+            senderLabel = conversationLabel
             senderConfidence = IdentityConfidence.INFERRED
         }
 
@@ -226,7 +254,7 @@ class QqNotificationParser : NotificationParser {
     }
 
     companion object {
-        private val QQ_GROUP_COUNT_REGEX = Regex("""\(\d+\)$""")
+        private val QQ_GENERIC_GROUP_BODY_REGEX = Regex("""^(.+?)[(\（]([^()（）]{1,32})[)\）][:：]\s*(.+)$""")
         private val QQ_MINI_PROGRAM_MARKERS = listOf(
             "QQ小程序", "[小程序]", "服务通知", "QQ钱包", "QQ邮箱提醒"
         )
@@ -292,6 +320,20 @@ class NotificationParserRegistry(
 private fun stripUnreadPrefix(raw: String): String =
     raw.replace(Regex("""^\[\d+条\]\s*"""), "").trim()
 
+private fun stripWeChatBodyPrefixes(raw: String): String {
+    var current = raw.trim()
+    val prefixRegex = Regex("""^(\[\d+条\]|\[有人@我\]|\[@所有人\]|\[草稿\]|\[\d+个联系人\])\s*""")
+    while (true) {
+        val stripped = current.replace(prefixRegex, "").trim()
+        if (stripped == current) break
+        current = stripped
+    }
+    return current
+}
+
+private fun stripQqUnreadSuffix(raw: String): String =
+    raw.replace(Regex("""\s*[(\（]\d+(?:条新消息|条消息|条)?[)\）]$"""), "").trim()
+
 private fun indexOfSenderColon(text: String): Int {
     val half = text.indexOf(':')
     val full = text.indexOf('：')
@@ -309,11 +351,23 @@ private fun hasLikelySenderPrefix(body: String): Boolean {
     val prefix = body.substring(0, colonIdx).trim()
     val rest = body.substring(colonIdx + 1).trim()
     if (prefix.isEmpty() || rest.isEmpty()) return false
+    if (prefix.contains('\n') || prefix.contains('\r')) return false
+    if (prefix.startsWith("【") || prefix.startsWith("《")) return false
+    // Reject timestamps like "14:30 开会" or "明天 9:00 交报告"
+    if (prefix.last().isDigit() && rest.length >= 2 && rest[0].isDigit() && rest[1].isDigit()) {
+        return false
+    }
     val lowerPrefix = prefix.lowercase()
-    if (lowerPrefix in setOf("http", "https", "ftp", "mailto", "tel")) return false
+    if (lowerPrefix in NON_SENDER_PREFIXES) return false
     if (rest.startsWith("//")) return false
     return true
 }
+
+private val NON_SENDER_PREFIXES = setOf(
+    "http", "https", "ftp", "mailto", "tel",
+    "通知", "温馨提示", "提示", "注意", "地点", "时间", "链接", "回复",
+    "re", "fw", "fwd"
+)
 
 private fun sha256(input: String): String {
     val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))

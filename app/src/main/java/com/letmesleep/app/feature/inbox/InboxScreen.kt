@@ -54,6 +54,7 @@ import com.letmesleep.app.R
 import com.letmesleep.app.data.db.SourcePolicyEntity
 import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.domain.model.ContentVisibility
+import com.letmesleep.app.domain.model.ConversationType
 import com.letmesleep.app.domain.model.IdentityConfidence
 import com.letmesleep.app.domain.model.SourceApp
 import com.letmesleep.app.domain.policy.PolicyModeScope
@@ -204,6 +205,33 @@ fun InboxScreen(
             ) {
                 Text("快捷设置会话规则", style = MaterialTheme.typography.titleMedium, color = IosPalette.LabelPrimary)
                 Text(target.conversationTitle, style = MaterialTheme.typography.bodySmall, color = IosPalette.IceBlue)
+                Text("校准会话类型（已确认后将自动复用）", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val types = listOf(
+                        ConversationType.GROUP to "群聊",
+                        ConversationType.PRIVATE to "私聊",
+                        ConversationType.OFFICIAL_ACCOUNT to "公众号",
+                        ConversationType.MINI_PROGRAM to "小程序"
+                    )
+                    items(types.size) { idx ->
+                        val (convType, label) = types[idx]
+                        NocturneQuickChip(
+                            label = label,
+                            selected = false,
+                            onClick = {
+                                scope.launch {
+                                    container.database.notificationDao().updateConversationType(
+                                        conversationId = target.conversationId,
+                                        type = convType.name,
+                                        confidence = IdentityConfidence.CONFIRMED.name
+                                    )
+                                    quickRuleTarget = null
+                                    feedbackBanner = "已将「${target.conversationTitle}」校准为：$label"
+                                }
+                            }
+                        )
+                    }
+                }
                 IosGroupedSection(header = "选择命中策略（全部休息模式生效）") {
                     PolicyStrategy.entries.forEachIndexed { idx, st ->
                         if (idx > 0) IosInsetDivider(startPaddingDp = 16)
