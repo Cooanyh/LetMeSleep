@@ -34,6 +34,7 @@ class LetMeSleepNotificationListenerService : NotificationListenerService() {
                 cause = "NotificationListenerService 连接断开，期间通知可能漏采",
                 severity = "HIGH"
             )
+            container.restSessionManager.markSessionDegraded("通知监听服务断开，已解除本应用勿扰规则")
         }
     }
 
