@@ -1,8 +1,11 @@
 package com.letmesleep.app.feature.ringing
 
 import android.app.NotificationManager
+import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -35,6 +38,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,6 +47,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -61,22 +66,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.letmesleep.app.LetMeSleepApp
+import com.letmesleep.app.data.alarm.AlarmRingingService
 import com.letmesleep.app.ui.components.CompactStatusBadge
-import com.letmesleep.app.ui.components.IosGroupedSection
-import com.letmesleep.app.ui.components.IosInsetDivider
-import com.letmesleep.app.ui.components.IosSettingsRow
-import com.letmesleep.app.ui.theme.IosPalette
 import com.letmesleep.app.ui.theme.LetMeSleepTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -85,6 +88,14 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private val NocturneVoid = Color(0xFF07090E)
+private val WarmAmber = Color(0xFFF5A623)
+private val SoftAmber = Color(0xFFFFB340)
+private val MistGray = Color(0xFF9AA4B8)
+private val SubtleMist = Color(0xFF6B758A)
+private val GlassSurface = Color.White.copy(alpha = 0.06f)
+private val GlassBorder = Color.White.copy(alpha = 0.10f)
+
 class RingingActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -92,6 +103,7 @@ class RingingActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
+        configureLockscreenTurnScreenOn()
         val app = applicationContext as LetMeSleepApp
         val planId = intent.getStringExtra(EXTRA_PLAN_ID)
         val title = intent.getStringExtra(EXTRA_TITLE) ?: "唤醒闹钟"
@@ -100,6 +112,7 @@ class RingingActivity : ComponentActivity() {
         val repeatCount = intent.getIntExtra(EXTRA_REPEAT_COUNT, 0)
         val isTest = intent.getBooleanExtra(EXTRA_IS_TEST, false)
 
+        val dateFmt = SimpleDateFormat("M月d日 EEEE", Locale.CHINA)
         val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
         val clockFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
         val canSnooze = !isTest &&
@@ -108,6 +121,7 @@ class RingingActivity : ComponentActivity() {
             latestSafeMillis > System.currentTimeMillis() + 60_000L
 
         fun stopAndDismiss() {
+            AlarmRingingService.stop(this@RingingActivity)
             app.container.alarmSoundPlayer.stopAlarmSound()
             val nm = getSystemService(NotificationManager::class.java)
             nm?.cancel(2001)
@@ -127,30 +141,21 @@ class RingingActivity : ComponentActivity() {
                 }
             }
 
-            val infinite = rememberInfiniteTransition(label = "ring_breath")
-            val haloAlpha by infinite.animateFloat(
-                initialValue = 0.12f,
-                targetValue = 0.30f,
+            val infinite = rememberInfiniteTransition(label = "ambient_breath")
+            val glowAlpha by infinite.animateFloat(
+                initialValue = 0.10f,
+                targetValue = 0.22f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(1400, easing = FastOutSlowInEasing),
+                    animation = tween(2400, easing = FastOutSlowInEasing),
                     repeatMode = RepeatMode.Reverse
                 ),
-                label = "halo_alpha"
-            )
-            val ripplePhase by infinite.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(2400, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "ripple_phase"
+                label = "glow_alpha"
             )
             val badgeScale by infinite.animateFloat(
                 initialValue = 1.0f,
-                targetValue = 1.05f,
+                targetValue = 1.03f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(1400, easing = FastOutSlowInEasing),
+                    animation = tween(1800, easing = FastOutSlowInEasing),
                     repeatMode = RepeatMode.Reverse
                 ),
                 label = "badge_scale"
@@ -160,35 +165,24 @@ class RingingActivity : ComponentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(IosPalette.ObsidianBase)
+                        .background(NocturneVoid)
                 ) {
+                    // Subtle soft ambient glow behind upper clock area (no disconnected circles)
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val center = Offset(size.width * 0.5f, size.height * 0.28f)
-                        val maxRadius = size.width * 0.72f
+                        val clockCenter = Offset(size.width * 0.5f, size.height * 0.24f)
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    IosPalette.Red.copy(alpha = haloAlpha),
+                                    WarmAmber.copy(alpha = glowAlpha),
+                                    Color(0xFF1A2238).copy(alpha = glowAlpha * 0.6f),
                                     Color.Transparent
                                 ),
-                                center = center,
-                                radius = maxRadius
+                                center = clockCenter,
+                                radius = size.width * 0.85f
                             ),
-                            center = center,
-                            radius = maxRadius
+                            center = clockCenter,
+                            radius = size.width * 0.85f
                         )
-                        // 3 staggered concentric soundwave ripples
-                        for (i in 0 until 3) {
-                            val p = (ripplePhase + i / 3f) % 1f
-                            val radius = (size.width * 0.18f) + p * (size.width * 0.44f)
-                            val alpha = (1f - p) * 0.28f
-                            drawCircle(
-                                color = IosPalette.Red.copy(alpha = alpha),
-                                radius = radius,
-                                center = center,
-                                style = Stroke(width = 2.dp.toPx())
-                            )
-                        }
                     }
 
                     Column(
@@ -196,65 +190,127 @@ class RingingActivity : ComponentActivity() {
                             .fillMaxSize()
                             .statusBarsPadding()
                             .navigationBarsPadding()
-                            .padding(horizontal = 20.dp, vertical = 28.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
+                            .padding(horizontal = 24.dp, vertical = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        Spacer(modifier = Modifier.height(16.dp))
                         CompactStatusBadge(
                             text = if (isTest) "T0 测试闹钟" else "安全唤醒提醒",
                             icon = Icons.Default.NotificationsActive,
-                            color = IosPalette.Red,
+                            color = SoftAmber,
                             modifier = Modifier.graphicsLayer {
                                 scaleX = badgeScale
                                 scaleY = badgeScale
                             }
                         )
 
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = clockFmt.format(Date(nowMillis)),
-                                style = MaterialTheme.typography.displayLarge.copy(
-                                    fontSize = 72.sp,
-                                    lineHeight = 76.sp,
-                                    letterSpacing = (-2.0).sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = IosPalette.LabelPrimary
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = IosPalette.IceBlue
-                            )
+                        Spacer(modifier = Modifier.height(32.dp))
+
+                        Text(
+                            text = clockFmt.format(Date(nowMillis)),
+                            style = MaterialTheme.typography.displayLarge.copy(
+                                fontSize = 86.sp,
+                                lineHeight = 90.sp,
+                                letterSpacing = (-3.0).sp,
+                                fontWeight = FontWeight.Light,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = dateFmt.format(Date(nowMillis)),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                            color = MistGray,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(32.dp))
+
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(GlassSurface)
+                                .border(0.5.dp, GlassBorder, RoundedCornerShape(20.dp))
+                                .padding(horizontal = 20.dp, vertical = 18.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "唤醒原因",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = SubtleMist
+                                )
+                                Text(
+                                    text = reason,
+                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                    color = Color.White.copy(alpha = 0.92f)
+                                )
+                                if (latestSafeMillis > 0L) {
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = GlassBorder
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Default.Schedule,
+                                                contentDescription = null,
+                                                tint = SoftAmber,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "最晚安全时间",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MistGray
+                                            )
+                                        }
+                                        Text(
+                                            text = "${timeFmt.format(Date(latestSafeMillis))} · ${MAX_SNOOZE_COUNT - repeatCount}次可延",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                            color = SoftAmber
+                                        )
+                                    }
+                                }
+                                if (snoozeMessage.isNotEmpty()) {
+                                    Text(
+                                        text = snoozeMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFFFF6B6B)
+                                    )
+                                }
+                            }
                         }
 
-                        IosGroupedSection {
-                            IosSettingsRow(
-                                title = "唤醒原因",
-                                subtitle = reason
-                            )
-                            if (latestSafeMillis > 0L) {
-                                IosInsetDivider(startPaddingDp = 16)
-                                IosSettingsRow(
-                                    icon = Icons.Default.Schedule,
-                                    iconTint = IosPalette.Amber,
-                                    title = "最晚安全时间",
-                                    valueText = "${timeFmt.format(Date(latestSafeMillis))} ($repeatCount/$MAX_SNOOZE_COUNT)"
-                                )
-                            }
-                            if (snoozeMessage.isNotEmpty()) {
-                                IosInsetDivider(startPaddingDp = 16)
-                                IosSettingsRow(
-                                    title = snoozeMessage,
-                                    valueColor = IosPalette.Red
-                                )
-                            }
-                        }
+                        Spacer(modifier = Modifier.weight(1f))
 
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             SlideToStopBar(
@@ -280,10 +336,12 @@ class RingingActivity : ComponentActivity() {
                                 )
                                 Button(
                                     enabled = canSnooze,
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(18.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = IosPalette.GlassElevated,
-                                        contentColor = IosPalette.LabelPrimary
+                                        containerColor = Color.White.copy(alpha = 0.08f),
+                                        contentColor = Color.White,
+                                        disabledContainerColor = Color.White.copy(alpha = 0.04f),
+                                        disabledContentColor = SubtleMist
                                     ),
                                     onClick = {
                                         scope.launch {
@@ -294,6 +352,7 @@ class RingingActivity : ComponentActivity() {
                                                 snoozeMessage = "已接近最晚安全时间，禁止继续稍后提醒"
                                                 return@launch
                                             }
+                                            AlarmRingingService.stop(this@RingingActivity)
                                             app.container.alarmSoundPlayer.stopAlarmSound()
                                             val plan = app.container.database.wakePlanDao().getPlanById(planId)
                                             if (plan != null) {
@@ -312,7 +371,7 @@ class RingingActivity : ComponentActivity() {
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(50.dp)
+                                        .height(52.dp)
                                 ) {
                                     Text(
                                         text = if (canSnooze) {
@@ -328,6 +387,26 @@ class RingingActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        configureLockscreenTurnScreenOn()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun configureLockscreenTurnScreenOn() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     companion object {
@@ -348,7 +427,7 @@ private fun SlideToStopBar(
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val thumbSizeDp = 54.dp
+    val thumbSizeDp = 58.dp
     val paddingDp = 5.dp
 
     var dragOffsetPx by remember { mutableFloatStateOf(0f) }
@@ -365,7 +444,7 @@ private fun SlideToStopBar(
         initialValue = 0f,
         targetValue = 3f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = LinearEasing),
+            animation = tween(1500, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "chevron_wave"
@@ -374,36 +453,53 @@ private fun SlideToStopBar(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(64.dp)
-            .clip(RoundedCornerShape(32.dp))
-            .background(
-                Brush.horizontalGradient(
-                    listOf(
-                        IosPalette.Red.copy(alpha = 0.28f),
-                        IosPalette.Red.copy(alpha = 0.16f)
-                    )
-                )
-            )
-            .border(0.75.dp, IosPalette.Red.copy(alpha = 0.48f), RoundedCornerShape(32.dp))
+            .height(68.dp)
+            .clip(RoundedCornerShape(34.dp))
+            .background(Color.White.copy(alpha = 0.09f))
+            .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(34.dp))
             .padding(paddingDp)
     ) {
         val maxDragPx = with(density) { (maxWidth - thumbSizeDp).toPx().coerceAtLeast(1f) }
         val progress = (animatedOffset / maxDragPx).coerceIn(0f, 1f)
 
+        if (progress > 0.02f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(
+                        fraction = ((animatedOffset + with(density) { thumbSizeDp.toPx() }) /
+                            with(density) { maxWidth.toPx() }).coerceIn(0f, 1f)
+                    )
+                    .height(thumbSizeDp)
+                    .align(Alignment.CenterStart)
+                    .clip(RoundedCornerShape(29.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                WarmAmber.copy(alpha = 0.28f),
+                                WarmAmber.copy(alpha = 0.08f)
+                            )
+                        )
+                    )
+            )
+        }
+
         Row(
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 66.dp, end = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.Center
         ) {
             Text(
-                text = if (completed) "已停止" else "向右滑动停止闹钟",
-                style = MaterialTheme.typography.labelLarge,
-                color = Color.White.copy(alpha = (1f - progress * 1.2f).coerceIn(0.2f, 1f))
+                text = if (completed) "已停止" else "滑动停止闹钟",
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
+                color = Color.White.copy(alpha = (1f - progress * 1.4f).coerceIn(0.20f, 0.90f))
             )
             if (!completed) {
+                Spacer(modifier = Modifier.width(6.dp))
                 for (i in 0 until 3) {
                     val dist = kotlin.math.abs(((chevronPhase - i + 3f) % 3f) - 0.5f)
-                    val waveAlpha = (1f - dist).coerceIn(0.25f, 1f) * (1f - progress * 1.3f).coerceIn(0f, 1f)
+                    val waveAlpha = (1f - dist).coerceIn(0.20f, 0.85f) * (1f - progress * 1.4f).coerceIn(0f, 1f)
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = null,
@@ -416,15 +512,11 @@ private fun SlideToStopBar(
 
         Box(
             modifier = Modifier
+                .align(Alignment.CenterStart)
                 .offset { IntOffset(animatedOffset.roundToInt(), 0) }
                 .size(thumbSizeDp)
                 .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(IosPalette.Red, Color(0xFFFF6B76))
-                    )
-                )
-                .border(0.75.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                .background(Color.White)
                 .pointerInput(maxDragPx) {
                     detectHorizontalDragGestures(
                         onDragStart = {
@@ -460,7 +552,7 @@ private fun SlideToStopBar(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = "滑动停止",
-                tint = Color.White,
+                tint = NocturneVoid,
                 modifier = Modifier.size(28.dp)
             )
         }

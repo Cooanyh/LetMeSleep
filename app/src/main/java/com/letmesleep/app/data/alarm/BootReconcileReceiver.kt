@@ -16,7 +16,7 @@ class BootReconcileReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                app.container.restSessionManager.reconcileOnStartupOrSystemChange()
+                app.recoverMonitoring(intent.action ?: "system")
             } finally {
                 pending.finish()
             }

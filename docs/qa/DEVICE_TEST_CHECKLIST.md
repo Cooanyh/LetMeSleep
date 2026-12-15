@@ -55,3 +55,17 @@
 | AI 断网 / 超时 / HTTP 429 | 降级至 `LocalFallbackAnalyzer`，不静默丢消息 | 单元测试通过；真机 **NOT EXECUTED** |
 | 手机重启 / 时区变更 / 系统时间变更 | `BootReconcileReceiver` 触发 `reconcileActiveSession` | 代码已接线；真机 **NOT EXECUTED** |
 | vivo OriginOS 后台与锁屏弹窗限制 | 记录渠道 `mBypassDnd=false` 及「锁屏显示/后台弹出界面」依赖 | **已实测记录**（见 1.2） |
+
+---
+
+## 4. P0 修复后真机复测记录（2026-12-16 00:20）
+
+- **安装与启动**：`adb -s 10AE461CPJ0062Y install -r app-debug.apk` 成功（`Success`），`MainActivity` 正常启动。
+- **通知监听服务 (NLS)**：`dumpsys notification` 确认 `LetMeSleepNotificationListenerService` 已授权并绑定 `user 0`。
+- **精确闹钟与通知渠道**：`SCHEDULE_EXACT_ALARM` 为 `allow`；`letmesleep_alarm_urgent` 为 `mImportance=4`，`mBypassDnd=false`（vivo 系统上已有渠道需用户在渠道设置中手动开启「勿扰时允许打扰」）。
+- **全屏弹窗 / 后台弹出权限观察**：`appops` 显示 `USE_FULL_SCREEN_INTENT` 为 `default`（曾有系统拒绝记录），`SYSTEM_ALERT_WINDOW` 为 `default`，需在 vivo 应用信息页开启「锁屏显示 / 后台弹出界面」后复测。
+- **历史真实勿扰根因确认**：`dumpsys notification` 历史日志显示旧版 `addAutomaticZenRule` 创建的规则 `state=STATE_FALSE`、`set_zen_mode: off`；新版已补全 `setAutomaticZenRuleState(..., STATE_TRUE/FALSE)` 与 `ZenPolicy.allowAlarms(true)`，**待用户点击「真实勿扰下10秒响铃测试」真机复测**。
+- **脱敏数据库聚合状态**：
+  - `notification_records`：`com.tencent.mm` 52 条（v1=10, v2=5, v3=37）、`com.tencent.mobileqq` 19 条（qq-v2=19）；新版 `wechat-v4` / `qq-v3` **待收到新微信/QQ 消息后复测**。
+  - `conversations`：`QQ|GROUP|INFERRED|15`、`WECHAT|GROUP|INFERRED|6`、`WECHAT|MINI_PROGRAM|INFERRED|2`、`WECHAT|PRIVATE|INFERRED|4`。
+  - `coverage_gaps`：0 条开放缺口；`rest_sessions`：最近 5 条均为 `COMPLETED|HEALTHY`。

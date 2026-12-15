@@ -22,20 +22,20 @@ class LetMeSleepNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        app?.container?.listenerConnectionTracker?.setConnected(true)
+        val container = app?.container ?: return
+        container.listenerConnectionTracker.setConnected(true)
+        serviceScope.launch {
+            runCatching {
+                container.database.coverageGapDao().closeOpenGaps(System.currentTimeMillis())
+            }
+        }
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         val container = app?.container ?: return
         container.listenerConnectionTracker.setConnected(false)
-        serviceScope.launch {
-            container.notificationIngestor.recordListenerGap(
-                cause = "NotificationListenerService 连接断开，期间通知可能漏采",
-                severity = "HIGH"
-            )
-            container.restSessionManager.markSessionDegraded("通知监听服务断开，已解除本应用勿扰规则")
-        }
+        app?.onMonitoringDisconnected()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {

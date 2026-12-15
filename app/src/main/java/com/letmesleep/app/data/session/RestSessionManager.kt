@@ -12,6 +12,7 @@ import com.letmesleep.app.data.db.WakePlanEntity
 import com.letmesleep.app.data.diagnostics.PermissionDiagnostics
 import com.letmesleep.app.data.dnd.DndController
 import com.letmesleep.app.data.dnd.DndResult
+import com.letmesleep.app.domain.model.ListenerConnectionState
 import com.letmesleep.app.domain.policy.RestMode
 import com.letmesleep.app.domain.scheduling.WakeAction
 import com.letmesleep.app.domain.session.GuardMode
@@ -28,8 +29,8 @@ class RestSessionManager(
     private val coverageGapDao: CoverageGapDao,
     private val outboxProcessor: OutboxProcessor,
     private val dndController: DndController,
-    private val diagnostics: PermissionDiagnostics,
-    private val alarmSoundPlayer: AlarmSoundPlayer,
+    private val diagnostics: PermissionDiagnostics? = null,
+    private val alarmSoundPlayer: AlarmSoundPlayer? = null,
     private val stateMachine: RestSessionStateMachine = RestSessionStateMachine()
 ) {
     suspend fun startSession(
@@ -40,7 +41,8 @@ class RestSessionManager(
     ): Result<RestSessionEntity> {
         val existing = restSessionDao.getActiveSession()
         val currentState = existing?.let { runCatching { SessionState.valueOf(it.state) }.getOrNull() }
-        val health = diagnostics.inspect(dndController.inspectStatus())
+        val health = diagnostics?.inspect(dndController.inspectStatus())
+            ?: return Result.failure(IllegalStateException("PermissionDiagnostics 未初始化"))
 
         val now = System.currentTimeMillis()
         val maxCapMillis = now + maxSafetyCapMinutes * 60_000L
@@ -174,7 +176,7 @@ class RestSessionManager(
         outboxProcessor.flushPending()
 
         dndController.disableOwnRule()
-        alarmSoundPlayer.stopAlarmSound()
+        alarmSoundPlayer?.stopAlarmSound()
 
         restSessionDao.upsert(
             active.copy(
@@ -236,6 +238,12 @@ class RestSessionManager(
         }
     }
 
+    suspend fun handleListenerDisconnected(): Boolean {
+        val active = restSessionDao.getActiveSession() ?: return false
+        markSessionDegraded("通知监听服务断开，已自动退出本应用勿扰规则 (session=${active.id})")
+        return true
+    }
+
     suspend fun markSessionDegraded(cause: String) {
         val active = restSessionDao.getActiveSession() ?: return
         if (active.guardMode == GuardMode.REAL.name) {
@@ -257,6 +265,12 @@ class RestSessionManager(
     suspend fun reconcileOnStartupOrSystemChange() {
         val active = restSessionDao.getActiveSession() ?: return
         if (active.guardMode == GuardMode.REAL.name) {
+            val health = diagnostics?.inspect(dndController.inspectStatus())
+            val disconnected = health != null && health.notificationListenerState != ListenerConnectionState.CONNECTED
+            if (disconnected && active.state != SessionState.DEGRADED.name) {
+                markSessionDegraded("检测到通知监听服务未连接，已自动退出本应用勿扰规则")
+            }
+            // Losing notification access must not lose the user's scheduled wake-up.
             val errors = outboxProcessor.reconcileActiveSession(active.id, System.currentTimeMillis())
             if (errors.isNotEmpty()) {
                 markSessionDegraded("重启/系统变更对账失败: ${errors.first()}")

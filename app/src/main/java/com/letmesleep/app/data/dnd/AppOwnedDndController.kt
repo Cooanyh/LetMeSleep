@@ -7,6 +7,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.service.notification.Condition
+import android.service.notification.ZenPolicy
 import com.letmesleep.app.MainActivity
 import com.letmesleep.app.domain.model.AppDndRuleStatus
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +54,12 @@ class AppOwnedDndController(private val context: Context) : DndController {
                 prefs.edit().putString(KEY_RULE_ID, createdId).apply()
                 createdId
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                nm.setAutomaticZenRuleState(
+                    ruleId,
+                    Condition(conditionUri, "我要睡觉值守中", Condition.STATE_TRUE)
+                )
+            }
             _ruleStatus.value = AppDndRuleStatus.ENABLED
             DndResult.Success(ruleId)
         }.getOrElse { err ->
@@ -74,6 +81,14 @@ class AppOwnedDndController(private val context: Context) : DndController {
             if (nm.isNotificationPolicyAccessGranted) {
                 val existing = nm.getAutomaticZenRule(existingId)
                 if (existing != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        runCatching {
+                            nm.setAutomaticZenRuleState(
+                                existingId,
+                                Condition(existing.conditionId, "已结束值守", Condition.STATE_FALSE)
+                            )
+                        }
+                    }
                     val disabledRule = buildRule(existing.conditionId, enabled = false)
                     nm.updateAutomaticZenRule(existingId, disabledRule)
                     nm.removeAutomaticZenRule(existingId)
@@ -108,20 +123,35 @@ class AppOwnedDndController(private val context: Context) : DndController {
     private fun buildRule(conditionUri: Uri, enabled: Boolean): AutomaticZenRule {
         val configComponent = ComponentName(context, MainActivity::class.java)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            val zenPolicy = ZenPolicy.Builder()
+                .allowAlarms(true)
+                .allowMedia(false)
+                .allowSystem(false)
+                .showFullScreenIntent(true)
+                .showInNotificationList(true)
+                .build()
             AutomaticZenRule.Builder("我要睡觉值守勿扰", conditionUri)
                 .setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+                .setZenPolicy(zenPolicy)
                 .setEnabled(enabled)
                 .setConfigurationActivity(configComponent)
                 .setManualInvocationAllowed(false)
                 .build()
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val zenPolicy = ZenPolicy.Builder()
+                .allowAlarms(true)
+                .allowMedia(false)
+                .allowSystem(false)
+                .showFullScreenIntent(true)
+                .showInNotificationList(true)
+                .build()
             @Suppress("DEPRECATION")
             AutomaticZenRule(
                 "我要睡觉值守勿扰",
                 null,
                 configComponent,
                 conditionUri,
-                null,
+                zenPolicy,
                 NotificationManager.INTERRUPTION_FILTER_PRIORITY,
                 enabled
             )
