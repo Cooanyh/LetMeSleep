@@ -2,7 +2,37 @@ package com.letmesleep.app.domain.analysis
 
 import com.letmesleep.app.domain.policy.PolicyStrategy
 import com.letmesleep.app.domain.policy.RestMode
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
+
+object FlexibleStringListSerializer : KSerializer<List<String>> {
+    private val delegate = ListSerializer(String.serializer())
+    override val descriptor: SerialDescriptor = delegate.descriptor
+
+    override fun serialize(encoder: Encoder, value: List<String>) {
+        delegate.serialize(encoder, value)
+    }
+
+    override fun deserialize(decoder: Decoder): List<String> {
+        val jsonDecoder = decoder as? JsonDecoder ?: return delegate.deserialize(decoder)
+        return when (val element = jsonDecoder.decodeJsonElement()) {
+            is JsonArray -> element.mapNotNull { (it as? JsonPrimitive)?.content?.takeIf { s -> s.isNotBlank() } }
+            is JsonPrimitive -> element.content.trim().takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList()
+            is JsonNull -> emptyList()
+            else -> emptyList()
+        }
+    }
+}
 
 @Serializable
 enum class TriState {
@@ -59,10 +89,14 @@ data class AiDecisionResponse(
     val estimatedDurationMinutes: EstimatedDurationMinutes? = null,
     val preparationRequired: TriState = TriState.UNKNOWN,
     val confidence: Double = 0.5,
+    @Serializable(with = FlexibleStringListSerializer::class)
     val evidenceIds: List<String> = emptyList(),
+    @Serializable(with = FlexibleStringListSerializer::class)
     val deadlineEvidenceIds: List<String> = emptyList(),
+    @Serializable(with = FlexibleStringListSerializer::class)
     val resolutionEvidenceIds: List<String> = emptyList(),
     val reason: String,
+    @Serializable(with = FlexibleStringListSerializer::class)
     val uncertainty: List<String> = emptyList()
 )
 
