@@ -443,6 +443,14 @@ fun SettingsScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = IosPalette.ElevatedSurface)
                     ) { Text("保存并测试") }
                 }
+                if (statusMsg.isNotEmpty()) {
+                    Text(
+                        text = statusMsg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (statusMsg.contains("失败") || statusMsg.contains("异常")) IosPalette.Red else IosPalette.IceBlue,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                    )
+                }
             }
         }
 
