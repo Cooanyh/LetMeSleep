@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LetMeSleep AI Event Analysis v1",
+  "description": "AI suggestion only; no execution authority. Cross-field and request-bound validation required in Kotlin.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "requestId",
+    "sessionId",
+    "eventId",
+    "eventRevision",
+    "requiresUser",
+    "risk",
+    "urgency",
+    "eventStatus",
+    "completionDeadlineAt",
+    "interventionDeadlineAt",
+    "estimatedDurationMinutes",
+    "preparationRequired",
+    "confidence",
+    "evidenceIds",
+    "deadlineEvidenceIds",
+    "resolutionEvidenceIds",
+    "reason",
+    "uncertainty"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "requestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "sessionId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "eventId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "eventRevision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "requiresUser": {
+      "type": "string",
+      "enum": [
+        "YES",
+        "NO",
+        "UNKNOWN"
+      ]
+    },
+    "risk": {
+      "type": "string",
+      "enum": [
+        "CRITICAL",
+        "HIGH",
+        "MEDIUM",
+        "LOW",
+        "UNKNOWN"
+      ]
+    },
+    "urgency": {
+      "type": "string",
+      "enum": [
+        "IMMEDIATE",
+        "TIME_BOUND",
+        "CAN_WAIT",
+        "UNKNOWN"
+      ]
+    },
+    "eventStatus": {
+      "type": "string",
+      "enum": [
+        "OPEN",
+        "UPDATED",
+        "RESOLVED",
+        "CANCELLED",
+        "UNKNOWN"
+      ]
+    },
+    "completionDeadlineAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "interventionDeadlineAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "estimatedDurationMinutes": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "max"
+      ],
+      "properties": {
+        "min": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10080
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10080
+        }
+      }
+    },
+    "preparationRequired": {
+      "type": "string",
+      "enum": [
+        "YES",
+        "NO",
+        "UNKNOWN"
+      ]
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "evidenceIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 50,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+      }
+    },
+    "deadlineEvidenceIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+      }
+    },
+    "resolutionEvidenceIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+      }
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 400
+    },
+    "uncertainty": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      }
+    }
+  }
+}

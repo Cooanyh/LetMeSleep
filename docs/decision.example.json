@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0",
+  "requestId": "req-001",
+  "sessionId": "s-001",
+  "eventId": "e-001",
+  "eventRevision": 1,
+  "requiresUser": "YES",
+  "risk": "MEDIUM",
+  "urgency": "TIME_BOUND",
+  "eventStatus": "OPEN",
+  "completionDeadlineAt": "2026-12-16T07:00:00+08:00",
+  "interventionDeadlineAt": null,
+  "estimatedDurationMinutes": {
+    "min": 15,
+    "max": 30
+  },
+  "preparationRequired": "YES",
+  "confidence": 0.8,
+  "evidenceIds": [
+    "m-001"
+  ],
+  "deadlineEvidenceIds": [
+    "m-001"
+  ],
+  "resolutionEvidenceIds": [],
+  "reason": "班级通知明确要求早上七点前提交实习表。",
+  "uncertainty": [
+    "实际处理时间需本地保守估计"
+  ]
+}

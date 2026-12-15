@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">我要睡觉</string>
+    <string name="nls_service_label">我要睡觉通知值守服务</string>
+</resources>

@@ -1,0 +1,29 @@
+# Gradle
+.gradle/
+build/
+app/build/
+*/build/
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+.navigation/
+captures/
+*.hprof
+.cxx/
+
+# Local config
+local.properties
+
+# Keystores & secrets
+*.keystore
+*.jks
+*.p12
+*.pem
+
+# OS
+.DS_Store
+Thumbs.db
+
+# DevKit archive
+LetMeSleep_MVP_*.zip
