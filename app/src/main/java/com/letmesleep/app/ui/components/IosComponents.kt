@@ -8,6 +8,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
@@ -15,7 +16,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -44,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,10 +75,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.letmesleep.app.ui.theme.IosPalette
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -85,20 +93,29 @@ private data class StarSpec(
     val xFraction: Float,
     val yFraction: Float,
     val radiusDp: Float,
-    val phaseOffset: Float
+    val phaseOffset: Float,
+    val isGold: Boolean,
+    val isFourPoint: Boolean
 )
 
-private val NOCTURNE_STARS = List(28) { idx ->
+private val NOCTURNE_STARS = List(30) { idx ->
     val seed = (idx * 7919 + 104729)
     val xf = ((seed * 31) % 97) / 100f + 0.015f
     val yf = ((seed * 53) % 72) / 100f + 0.02f
-    val r = if (idx % 5 == 0) 1.6f else if (idx % 2 == 0) 1.15f else 0.8f
+    val r = if (idx % 6 == 0) 2.2f else if (idx % 2 == 0) 1.15f else 0.8f
     val phase = (idx * 0.41f) % (2f * PI.toFloat())
-    StarSpec(xf, yf, r, phase)
+    StarSpec(
+        xFraction = xf,
+        yFraction = yf,
+        radiusDp = r,
+        phaseOffset = phase,
+        isGold = idx % 5 == 0,
+        isFourPoint = idx % 7 == 0
+    )
 }
 
 /**
- * Deep-space celestial aurora backdrop with subtle twinkling stars.
+ * Deep-space celestial aurora backdrop with subtle twinkling stars & moonlight sparkles.
  * Zero object allocations inside Canvas draw block.
  */
 @Composable
@@ -144,7 +161,7 @@ fun NocturneAmbientBackdrop(
                 brush = Brush.verticalGradient(
                     colors = listOf(
                         Color(0xFF050710),
-                        Color(0xFF0A1022),
+                        Color(0xFF0A1024),
                         Color(0xFF05070E)
                     )
                 )
@@ -185,15 +202,149 @@ fun NocturneAmbientBackdrop(
             )
 
             for (star in NOCTURNE_STARS) {
-                val alpha = 0.16f + 0.28f * ((sin(twinkle + star.phaseOffset) + 1f) * 0.5f)
-                drawCircle(
-                    color = Color.White.copy(alpha = alpha),
-                    radius = star.radiusDp.dp.toPx(),
-                    center = Offset(size.width * star.xFraction, size.height * star.yFraction)
+                val alpha = 0.16f + 0.34f * ((sin(twinkle + star.phaseOffset) + 1f) * 0.5f)
+                val center = Offset(size.width * star.xFraction, size.height * star.yFraction)
+                val starColor = (if (star.isGold) IosPalette.MoonlightGold else Color.White).copy(alpha = alpha)
+                if (star.isFourPoint) {
+                    val arm = (star.radiusDp * 2.2f).dp.toPx()
+                    val stroke = 1.dp.toPx()
+                    drawLine(
+                        color = starColor,
+                        start = Offset(center.x - arm, center.y),
+                        end = Offset(center.x + arm, center.y),
+                        strokeWidth = stroke,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = starColor,
+                        start = Offset(center.x, center.y - arm),
+                        end = Offset(center.x, center.y + arm),
+                        strokeWidth = stroke,
+                        cap = StrokeCap.Round
+                    )
+                } else {
+                    drawCircle(
+                        color = starColor,
+                        radius = star.radiusDp.dp.toPx(),
+                        center = center
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One-shot staggered entrance animation for list/card sections.
+ */
+@Composable
+fun NocturneStaggerItem(
+    index: Int,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val delayMs = (index.coerceIn(0, 8) * 38L)
+        if (delayMs > 0L) delay(delayMs)
+        visible = true
+    }
+    val alpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(260, easing = FastOutSlowInEasing),
+        label = "stagger_alpha"
+    )
+    val offsetY by animateDpAsState(
+        targetValue = if (visible) 0.dp else 14.dp,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
+        label = "stagger_y"
+    )
+    Box(
+        modifier = modifier.graphicsLayer {
+            this.alpha = alpha
+            this.translationY = offsetY.toPx()
+        }
+    ) {
+        content()
+    }
+}
+
+/**
+ * Per-character rolling digit transition for clocks & counters.
+ */
+@Composable
+fun RollingClockText(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        text.forEachIndexed { idx, ch ->
+            AnimatedContent(
+                targetState = ch,
+                transitionSpec = {
+                    (slideInVertically(spring(0.80f, 450f)) { it / 2 } + fadeIn(tween(150)))
+                        .togetherWith(slideOutVertically(tween(130)) { -it / 2 } + fadeOut(tween(110)))
+                },
+                label = "rolling_char_$idx"
+            ) { targetChar ->
+                Text(
+                    text = targetChar.toString(),
+                    style = style,
+                    color = color
                 )
             }
         }
     }
+}
+
+/**
+ * Smoothly animated integer counter for dashboard & briefing cards.
+ */
+@Composable
+fun AnimatedIntCounter(
+    targetValue: Int,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val animated by animateIntAsState(
+        targetValue = targetValue,
+        animationSpec = tween(420, easing = FastOutSlowInEasing),
+        label = "int_counter"
+    )
+    Text(
+        text = animated.toString(),
+        style = style,
+        color = color,
+        modifier = modifier
+    )
+}
+
+/**
+ * Smooth 180-degree rotating chevron for accordion sections.
+ */
+@Composable
+fun RotatingChevron(
+    expanded: Boolean,
+    tint: Color = IosPalette.LabelSecondary,
+    modifier: Modifier = Modifier
+) {
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "chevron_rot"
+    )
+    Icon(
+        imageVector = Icons.Default.ExpandMore,
+        contentDescription = if (expanded) "收起" else "展开",
+        tint = tint,
+        modifier = modifier.graphicsLayer { rotationZ = rotation }
+    )
 }
 
 fun Modifier.tactilePressScale(
@@ -207,11 +358,10 @@ fun Modifier.tactilePressScale(
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 600f),
         label = "tactile_scale"
     )
-    this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
 }
 
 @Composable
@@ -243,6 +393,17 @@ fun NocturnePrimaryButton(
         label = "btn_end"
     )
 
+    val infinite = rememberInfiniteTransition(label = "btn_shimmer")
+    val shimmerProgress by infinite.animateFloat(
+        initialValue = -0.4f,
+        targetValue = 1.6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(4200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmer_sweep"
+    )
+
     val shape = RoundedCornerShape(16.dp)
     Box(
         modifier = modifier
@@ -261,7 +422,7 @@ fun NocturnePrimaryButton(
             .border(
                 width = 0.75.dp,
                 brush = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.06f))
+                    listOf(Color.White.copy(alpha = 0.36f), Color.White.copy(alpha = 0.06f))
                 ),
                 shape = shape
             )
@@ -276,6 +437,22 @@ fun NocturnePrimaryButton(
             ),
         contentAlignment = Alignment.Center
     ) {
+        if (enabled && shimmerProgress in 0f..1.2f) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val x = size.width * shimmerProgress
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.14f),
+                            Color.Transparent
+                        ),
+                        start = Offset(x - 140f, 0f),
+                        end = Offset(x + 80f, size.height)
+                    )
+                )
+            }
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -313,7 +490,7 @@ fun NocturneGlassCard(
             width = 0.75.dp,
             brush = Brush.verticalGradient(
                 listOf(
-                    Color.White.copy(alpha = 0.14f),
+                    Color.White.copy(alpha = 0.15f),
                     Color.White.copy(alpha = 0.03f)
                 )
             )
@@ -386,9 +563,31 @@ fun IosSettingsRow(
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && onClick != null) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 550f),
+        label = "row_press_scale"
+    )
+
     val rowModifier = modifier
         .fillMaxWidth()
-        .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .let {
+            if (onClick != null) {
+                it.clickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.foundation.LocalIndication.current,
+                    onClick = onClick
+                )
+            } else {
+                it
+            }
+        }
         .padding(horizontal = 16.dp, vertical = 12.dp)
 
     Row(
@@ -476,6 +675,21 @@ fun NocturneStepperRow(
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
+    val minusInteraction = remember { MutableInteractionSource() }
+    val minusPressed by minusInteraction.collectIsPressedAsState()
+    val minusScale by animateFloatAsState(
+        targetValue = if (minusPressed && value > minValue) 0.88f else 1f,
+        animationSpec = spring(0.55f, 600f),
+        label = "minus_scale"
+    )
+    val plusInteraction = remember { MutableInteractionSource() }
+    val plusPressed by plusInteraction.collectIsPressedAsState()
+    val plusScale by animateFloatAsState(
+        targetValue = if (plusPressed && value < maxValue) 0.88f else 1f,
+        animationSpec = spring(0.55f, 600f),
+        label = "plus_scale"
+    )
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -503,10 +717,18 @@ fun NocturneStepperRow(
             Box(
                 modifier = Modifier
                     .size(32.dp)
+                    .graphicsLayer {
+                        scaleX = minusScale
+                        scaleY = minusScale
+                    }
                     .clip(CircleShape)
                     .background(IosPalette.ElevatedSurface)
                     .border(0.5.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                    .clickable(enabled = value > minValue) {
+                    .clickable(
+                        enabled = value > minValue,
+                        interactionSource = minusInteraction,
+                        indication = null
+                    ) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onValueChange((value - step).coerceAtLeast(minValue))
                     },
@@ -524,15 +746,23 @@ fun NocturneStepperRow(
                 style = MaterialTheme.typography.titleSmall,
                 color = IosPalette.IceBlue,
                 modifier = Modifier.width(64.dp),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                textAlign = TextAlign.Center
             )
             Box(
                 modifier = Modifier
                     .size(32.dp)
+                    .graphicsLayer {
+                        scaleX = plusScale
+                        scaleY = plusScale
+                    }
                     .clip(CircleShape)
                     .background(IosPalette.ElevatedSurface)
                     .border(0.5.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                    .clickable(enabled = value < maxValue) {
+                    .clickable(
+                        enabled = value < maxValue,
+                        interactionSource = plusInteraction,
+                        indication = null
+                    ) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onValueChange((value + step).coerceAtMost(maxValue))
                     },
@@ -721,6 +951,7 @@ fun PrecisionSleepDial(
     interactive: Boolean = true,
     breathing: Boolean = false,
     badgeText: String? = null,
+    cardinalLabels: List<String> = emptyList(),
     onTapCenter: (() -> Unit)? = null,
     onDragProgress: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -807,12 +1038,11 @@ fun PrecisionSleepDial(
             val outerRadius = (size.minDimension / 2f) - 20.dp.toPx()
             val center = Offset(size.width / 2f, size.height / 2f)
 
-            // Recessed watch-face ambient glow
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         animatedAccent.copy(alpha = if (breathing) 0.14f else 0.08f),
-                        Color(0xFF0A0F1F).copy(alpha = 0.65f),
+                        Color(0xFF0A0F1F).copy(alpha = 0.68f),
                         Color.Transparent
                     ),
                     center = center,
@@ -822,7 +1052,6 @@ fun PrecisionSleepDial(
                 center = center
             )
 
-            // Precision watch-bezel ticks cleanly inside the ring; swept ticks illuminate
             val tickOuter = outerRadius - strokePx / 2f - 7.dp.toPx()
             for (i in 0 until tickCount) {
                 val fraction = i.toFloat() / tickCount
@@ -834,7 +1063,7 @@ fun PrecisionSleepDial(
                 val cosA = cos(angle)
                 val sinA = sin(angle)
                 val tickColor = when {
-                    isLit && isMajor -> animatedAccent.copy(alpha = 0.90f)
+                    isLit && isMajor -> animatedAccent.copy(alpha = 0.92f)
                     isLit -> animatedAccent.copy(alpha = 0.45f)
                     isMajor -> IosPalette.LabelTertiary
                     else -> IosPalette.Separator
@@ -848,7 +1077,6 @@ fun PrecisionSleepDial(
                 )
             }
 
-            // Inner hairline bezel ring
             drawCircle(
                 color = Color.White.copy(alpha = 0.10f),
                 radius = outerRadius - strokePx / 2f,
@@ -856,7 +1084,6 @@ fun PrecisionSleepDial(
                 style = Stroke(width = 0.6.dp.toPx())
             )
 
-            // Dual breathing halo when active guard is running
             if (breathing) {
                 drawCircle(
                     color = animatedAccent.copy(alpha = breathAlpha * 0.65f),
@@ -872,7 +1099,6 @@ fun PrecisionSleepDial(
                 )
             }
 
-            // Track ring
             drawCircle(
                 color = Color(0xFF13192D),
                 radius = outerRadius,
@@ -884,7 +1110,6 @@ fun PrecisionSleepDial(
             val arcTopLeft = Offset(center.x - outerRadius, center.y - outerRadius)
             val arcSize = Size(outerRadius * 2f, outerRadius * 2f)
 
-            // Soft glow under active arc
             drawArc(
                 color = animatedAccent.copy(alpha = 0.24f),
                 startAngle = -90f,
@@ -895,13 +1120,13 @@ fun PrecisionSleepDial(
                 style = Stroke(width = strokePx + 6.dp.toPx(), cap = StrokeCap.Round)
             )
 
-            // Active gradient arc
             drawArc(
                 brush = Brush.sweepGradient(
                     colors = listOf(
-                        animatedAccent.copy(alpha = 0.72f),
+                        IosPalette.VelvetIndigo,
                         animatedAccent,
                         IosPalette.IceBlue,
+                        IosPalette.MoonlightGold.copy(alpha = 0.85f),
                         animatedAccent
                     ),
                     center = center
@@ -915,24 +1140,41 @@ fun PrecisionSleepDial(
             )
 
             if (breathing) {
+                val trackR = outerRadius + 8.dp.toPx()
+                // 22-degree fading comet tail behind orbital guardian dot
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            animatedAccent.copy(alpha = 0.55f),
+                            IosPalette.MoonlightGold.copy(alpha = 0.85f)
+                        ),
+                        center = center
+                    ),
+                    startAngle = -90f + orbitalDeg - 22f,
+                    sweepAngle = 22f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - trackR, center.y - trackR),
+                    size = Size(trackR * 2f, trackR * 2f),
+                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                )
                 val orbRad = Math.toRadians((-90f + orbitalDeg).toDouble())
                 val orbCenter = Offset(
-                    center.x + (outerRadius + 8.dp.toPx()) * cos(orbRad).toFloat(),
-                    center.y + (outerRadius + 8.dp.toPx()) * sin(orbRad).toFloat()
+                    center.x + trackR * cos(orbRad).toFloat(),
+                    center.y + trackR * sin(orbRad).toFloat()
                 )
                 drawCircle(
-                    color = animatedAccent.copy(alpha = 0.40f),
-                    radius = 5.dp.toPx(),
+                    color = IosPalette.MoonlightGold.copy(alpha = 0.45f),
+                    radius = 5.5.dp.toPx(),
                     center = orbCenter
                 )
                 drawCircle(
                     color = Color.White,
-                    radius = 2.2.dp.toPx(),
+                    radius = 2.4.dp.toPx(),
                     center = orbCenter
                 )
             }
 
-            // Machined draggable ceramic knob cap
             if (interactive) {
                 val endRad = Math.toRadians((-90f + sweep).toDouble())
                 val knobCenter = Offset(
@@ -964,6 +1206,42 @@ fun PrecisionSleepDial(
             }
         }
 
+        if (cardinalLabels.size == 4) {
+            val labelStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp)
+            Text(
+                text = cardinalLabels[0],
+                style = labelStyle,
+                color = IosPalette.LabelTertiary,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 42.dp)
+            )
+            Text(
+                text = cardinalLabels[1],
+                style = labelStyle,
+                color = IosPalette.LabelTertiary,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 42.dp)
+            )
+            Text(
+                text = cardinalLabels[2],
+                style = labelStyle,
+                color = IosPalette.LabelTertiary,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 42.dp)
+            )
+            Text(
+                text = cardinalLabels[3],
+                style = labelStyle,
+                color = IosPalette.LabelTertiary,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 42.dp)
+            )
+        }
+
         Column(
             modifier = Modifier
                 .clip(RoundedCornerShape(24.dp))
@@ -978,20 +1256,11 @@ fun PrecisionSleepDial(
                     color = IosPalette.LabelPrimary
                 )
             } else {
-                AnimatedContent(
-                    targetState = primaryLabel,
-                    transitionSpec = {
-                        (fadeIn(tween(160)) + scaleIn(initialScale = 0.96f, animationSpec = spring(0.85f, 450f)))
-                            .togetherWith(fadeOut(tween(100)))
-                    },
-                    label = "dial_primary_text"
-                ) { targetText ->
-                    Text(
-                        text = targetText,
-                        style = MaterialTheme.typography.displaySmall,
-                        color = IosPalette.LabelPrimary
-                    )
-                }
+                RollingClockText(
+                    text = primaryLabel,
+                    style = MaterialTheme.typography.displaySmall,
+                    color = IosPalette.LabelPrimary
+                )
             }
             Spacer(modifier = Modifier.height(3.dp))
             Text(

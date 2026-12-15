@@ -1,6 +1,11 @@
 package com.letmesleep.app.feature.home
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -8,6 +13,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -63,12 +71,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.letmesleep.app.AppContainer
+import com.letmesleep.app.R
 import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.domain.model.AiProviderStatus
 import com.letmesleep.app.domain.policy.RestMode
@@ -81,6 +93,7 @@ import com.letmesleep.app.ui.components.IosSettingsRow
 import com.letmesleep.app.ui.components.NocturneGlassCard
 import com.letmesleep.app.ui.components.NocturnePrimaryButton
 import com.letmesleep.app.ui.components.NocturneQuickChip
+import com.letmesleep.app.ui.components.NocturneStaggerItem
 import com.letmesleep.app.ui.components.PrecisionSleepDial
 import com.letmesleep.app.ui.components.UiFormatters
 import com.letmesleep.app.ui.theme.IosPalette
@@ -322,35 +335,70 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (activeSession != null) {
-                            "${UiFormatters.formatRestMode(activeSession!!.mode)}值守中"
-                        } else {
-                            UiFormatters.greetingForHour(currentHour)
-                        },
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = IosPalette.LabelPrimary
-                    )
-                    Text(
-                        text = if (activeSession != null) "正在为你过滤干扰并评估紧急事件" else "你负责休息，我负责留意世界",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = IosPalette.LabelSecondary
+            val floatTransition = rememberInfiniteTransition(label = "cat_float")
+            val floatY by floatTransition.animateFloat(
+                initialValue = -2.5f,
+                targetValue = 2.5f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(2600, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "cat_float_y"
+            )
+            NocturneStaggerItem(index = 0) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.brand_cat_moon),
+                            contentDescription = "我要睡觉品牌图标",
+                            modifier = Modifier
+                                .size(44.dp)
+                                .graphicsLayer {
+                                    if (activeSession != null) {
+                                        translationY = floatY.dp.toPx()
+                                    }
+                                }
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(
+                                    0.75.dp,
+                                    IosPalette.MoonlightGold.copy(alpha = 0.45f),
+                                    RoundedCornerShape(12.dp)
+                                )
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = if (activeSession != null) {
+                                    "${UiFormatters.formatRestMode(activeSession!!.mode)}值守中"
+                                } else {
+                                    UiFormatters.greetingForHour(currentHour)
+                                },
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = IosPalette.LabelPrimary
+                            )
+                            Text(
+                                text = if (activeSession != null) "正在为你过滤干扰并评估紧急事件" else "你负责休息，我负责留意世界",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = IosPalette.LabelSecondary
+                            )
+                        }
+                    }
+                    CompactStatusBadge(
+                        text = if (health.canStartRealGuard) "系统就绪" else "需授权(${health.blockingReasons.size})",
+                        icon = if (health.canStartRealGuard) Icons.Default.CheckCircle else Icons.Default.Warning,
+                        color = if (health.canStartRealGuard) IosPalette.Green else IosPalette.Amber,
+                        onClick = onOpenDiagnostics
                     )
                 }
-                CompactStatusBadge(
-                    text = if (health.canStartRealGuard) "系统就绪" else "需授权(${health.blockingReasons.size})",
-                    icon = if (health.canStartRealGuard) Icons.Default.CheckCircle else Icons.Default.Warning,
-                    color = if (health.canStartRealGuard) IosPalette.Green else IosPalette.Amber,
-                    onClick = onOpenDiagnostics
-                )
             }
         }
 
@@ -585,6 +633,11 @@ fun HomeScreen(
                                 primaryLabel = dialPrimary,
                                 secondaryLabel = dialSecondary,
                                 badgeText = dialBadge,
+                                cardinalLabels = if (selectedMode == RestMode.NIGHT) {
+                                    listOf("12", "3", "6", "9")
+                                } else {
+                                    listOf("90", "20", "45", "70")
+                                },
                                 tickCount = if (selectedMode == RestMode.NIGHT) 48 else 36,
                                 accentColor = if (selectedMode == RestMode.NIGHT) IosPalette.AccentBlue else IosPalette.IceBlue,
                                 interactive = true,

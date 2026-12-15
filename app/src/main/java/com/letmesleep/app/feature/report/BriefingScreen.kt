@@ -41,12 +41,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.letmesleep.app.AppContainer
 import com.letmesleep.app.data.db.EventEntity
+import com.letmesleep.app.ui.components.AnimatedIntCounter
 import com.letmesleep.app.ui.components.CompactStatusBadge
 import com.letmesleep.app.ui.components.IosGroupedSection
 import com.letmesleep.app.ui.components.IosInsetDivider
 import com.letmesleep.app.ui.components.IosSettingsRow
 import com.letmesleep.app.ui.components.NocturneGlassCard
 import com.letmesleep.app.ui.components.NocturneQuickChip
+import com.letmesleep.app.ui.components.NocturneStaggerItem
 import com.letmesleep.app.ui.components.UiFormatters
 import com.letmesleep.app.ui.theme.IosPalette
 import java.text.SimpleDateFormat
@@ -249,9 +251,9 @@ fun BriefingScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
-                            SummaryCounter("分析事件", events.size.toString(), IosPalette.AccentBlue)
-                            SummaryCounter("唤醒决策", decisions.size.toString(), IosPalette.IceBlue)
-                            SummaryCounter("覆盖缺口", gaps.size.toString(), if (gaps.isEmpty()) IosPalette.Green else IosPalette.Red)
+                            SummaryCounter("分析事件", events.size, IosPalette.AccentBlue)
+                            SummaryCounter("唤醒决策", decisions.size, IosPalette.IceBlue)
+                            SummaryCounter("覆盖缺口", gaps.size, if (gaps.isEmpty()) IosPalette.Green else IosPalette.Red)
                         }
                     }
                 }
@@ -356,9 +358,9 @@ fun BriefingScreen(
 }
 
 @Composable
-private fun SummaryCounter(label: String, value: String, color: Color) {
+private fun SummaryCounter(label: String, value: Int, color: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text = value, style = MaterialTheme.typography.headlineMedium, color = color)
+        AnimatedIntCounter(targetValue = value, style = MaterialTheme.typography.headlineMedium, color = color)
         Text(text = label, style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
     }
 }

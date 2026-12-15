@@ -76,7 +76,9 @@ import com.letmesleep.app.ui.components.IosInsetDivider
 import com.letmesleep.app.ui.components.IosSettingsRow
 import com.letmesleep.app.ui.components.NocturneGlassCard
 import com.letmesleep.app.ui.components.NocturneQuickChip
+import com.letmesleep.app.ui.components.NocturneStaggerItem
 import com.letmesleep.app.ui.components.NocturneStepperRow
+import com.letmesleep.app.ui.components.RotatingChevron
 import com.letmesleep.app.ui.components.UiFormatters
 import com.letmesleep.app.ui.theme.IosPalette
 import kotlinx.coroutines.delay
@@ -317,11 +319,7 @@ fun SettingsScreen(
                                     else -> IosPalette.LabelSecondary
                                 }
                             )
-                            Icon(
-                                imageVector = if (expandAi) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = null,
-                                tint = IosPalette.LabelSecondary
-                            )
+                            RotatingChevron(expanded = expandAi)
                         }
                     }
                 )
@@ -529,11 +527,7 @@ fun SettingsScreen(
                     subtitle = profileSummary,
                     onClick = { expandProfile = !expandProfile },
                     trailing = {
-                        Icon(
-                            imageVector = if (expandProfile) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = null,
-                            tint = IosPalette.LabelSecondary
-                        )
+                        RotatingChevron(expanded = expandProfile)
                     }
                 )
                 AnimatedVisibility(
@@ -622,11 +616,7 @@ fun SettingsScreen(
                     subtitle = "点击展开测试预设场景或自定义消息",
                     onClick = { expandSim = !expandSim },
                     trailing = {
-                        Icon(
-                            imageVector = if (expandSim) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = null,
-                            tint = IosPalette.LabelSecondary
-                        )
+                        RotatingChevron(expanded = expandSim)
                     }
                 )
                 AnimatedVisibility(
@@ -765,11 +755,7 @@ fun SettingsScreen(
                     subtitle = "夜间 ${nightPrep}+${nightBuf}分 · 小憩 ${napPrep}+${napBuf}分 · 关注窗口 ${attentionWin}分",
                     onClick = { expandBuffers = !expandBuffers },
                     trailing = {
-                        Icon(
-                            imageVector = if (expandBuffers) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = null,
-                            tint = IosPalette.LabelSecondary
-                        )
+                        RotatingChevron(expanded = expandBuffers)
                     }
                 )
                 AnimatedVisibility(
