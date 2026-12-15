@@ -925,11 +925,11 @@ fun PrecisionSleepDial(
         label = "knob_scale"
     )
 
-    val breathAlpha: Float
-    val orbitalDeg: Float
+    val breathAlphaState: androidx.compose.runtime.State<Float>?
+    val orbitalDegState: androidx.compose.runtime.State<Float>?
     if (breathing) {
         val infinite = rememberInfiniteTransition(label = "dial_ambient")
-        val a by infinite.animateFloat(
+        breathAlphaState = infinite.animateFloat(
             initialValue = 0.05f,
             targetValue = 0.22f,
             animationSpec = infiniteRepeatable(
@@ -938,7 +938,7 @@ fun PrecisionSleepDial(
             ),
             label = "breath_alpha"
         )
-        val deg by infinite.animateFloat(
+        orbitalDegState = infinite.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
@@ -947,11 +947,9 @@ fun PrecisionSleepDial(
             ),
             label = "orbital_deg"
         )
-        breathAlpha = a
-        orbitalDeg = deg
     } else {
-        breathAlpha = 0f
-        orbitalDeg = 0f
+        breathAlphaState = null
+        orbitalDegState = null
     }
 
     Box(
@@ -1093,6 +1091,7 @@ fun PrecisionSleepDial(
                         )
 
                         if (breathing) {
+                            val breathAlpha = breathAlphaState?.value ?: 0f
                             drawCircle(
                                 color = animatedAccent.copy(alpha = breathAlpha * 0.65f),
                                 radius = trackR,
@@ -1135,6 +1134,7 @@ fun PrecisionSleepDial(
                         )
 
                         if (breathing) {
+                            val orbitalDeg = orbitalDegState?.value ?: 0f
                             drawArc(
                                 brush = orbBrush,
                                 startAngle = -90f + orbitalDeg - 22f,

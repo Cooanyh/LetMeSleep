@@ -344,21 +344,6 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            val floatY: Float = if (activeSession != null) {
-                val floatTransition = rememberInfiniteTransition(label = "cat_float")
-                val y by floatTransition.animateFloat(
-                    initialValue = -2.5f,
-                    targetValue = 2.5f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(2600, easing = FastOutSlowInEasing),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "cat_float_y"
-                )
-                y
-            } else {
-                0f
-            }
             NocturneStaggerItem(index = 0) {
                 Row(
                     modifier = Modifier
@@ -371,23 +356,7 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.brand_cat_moon),
-                            contentDescription = "我要睡觉品牌图标",
-                            modifier = Modifier
-                                .size(44.dp)
-                                .graphicsLayer {
-                                    if (activeSession != null) {
-                                        translationY = floatY.dp.toPx()
-                                    }
-                                }
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(
-                                    0.75.dp,
-                                    IosPalette.MoonlightGold.copy(alpha = 0.45f),
-                                    RoundedCornerShape(12.dp)
-                                )
-                        )
+                        FloatingBrandAvatar(active = activeSession != null)
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
@@ -824,6 +793,41 @@ fun HomeScreen(
             }
         }
     }
+}
+
+@Composable
+private fun FloatingBrandAvatar(active: Boolean) {
+    val floatYState = if (active) {
+        val floatTransition = rememberInfiniteTransition(label = "cat_float")
+        floatTransition.animateFloat(
+            initialValue = -2.5f,
+            targetValue = 2.5f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(2600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "cat_float_y"
+        )
+    } else {
+        null
+    }
+    Image(
+        painter = painterResource(id = R.drawable.brand_cat_moon),
+        contentDescription = "我要睡觉品牌图标",
+        modifier = Modifier
+            .size(44.dp)
+            .graphicsLayer {
+                if (floatYState != null) {
+                    translationY = floatYState.value.dp.toPx()
+                }
+            }
+            .clip(RoundedCornerShape(12.dp))
+            .border(
+                0.75.dp,
+                IosPalette.MoonlightGold.copy(alpha = 0.45f),
+                RoundedCornerShape(12.dp)
+            )
+    )
 }
 
 @Composable

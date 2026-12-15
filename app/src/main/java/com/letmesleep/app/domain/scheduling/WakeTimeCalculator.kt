@@ -7,6 +7,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
 
 data class WakeCalculationConfig(
     val preparationMinutes: Int,
@@ -45,6 +46,10 @@ data class WakeCalculationResult(
 class WakeTimeCalculator(
     private val clock: Clock = Clock.systemDefaultZone()
 ) {
+    private val localTimeFmt = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+
+    private fun formatLocal(instant: Instant): String =
+        localTimeFmt.format(instant.atZone(clock.zone))
     fun calculate(input: WakeCalculationInput): WakeCalculationResult {
         val now = clock.instant()
 
@@ -66,7 +71,7 @@ class WakeTimeCalculator(
                 latestSafeWakeAt = now,
                 withinAttentionWindow = true,
                 highlightInBriefing = true,
-                explanation = "事件紧迫度为 IMMEDIATE 或风险为 CRITICAL，立即唤醒。"
+                explanation = "事件紧迫度为立即处理或风险极高，立即唤醒。"
             )
         }
 
@@ -117,7 +122,7 @@ class WakeTimeCalculator(
                 latestSafeWakeAt = latestSafe,
                 withinAttentionWindow = withinAttention,
                 highlightInBriefing = true,
-                explanation = "正常起床/结束提醒 ($normalWake) 不晚于最晚安全唤醒时间 ($latestSafe)，可等待正常结束提醒并在简报突出。"
+                explanation = "正常起床/结束提醒 (${formatLocal(normalWake)}) 不晚于最晚安全唤醒时间 (${formatLocal(latestSafe)})，可等待正常结束提醒并在简报突出。"
             )
         }
 
@@ -128,7 +133,7 @@ class WakeTimeCalculator(
                 latestSafeWakeAt = latestSafe,
                 withinAttentionWindow = true,
                 highlightInBriefing = true,
-                explanation = "计算得到的最晚安全唤醒时间 ($latestSafe) 已到达或已过，立即唤醒。"
+                explanation = "计算得到的最晚安全唤醒时间 (${formatLocal(latestSafe)}) 已到达或已过，立即唤醒。"
             )
         }
 
@@ -138,7 +143,7 @@ class WakeTimeCalculator(
             latestSafeWakeAt = latestSafe,
             withinAttentionWindow = withinAttention,
             highlightInBriefing = true,
-            explanation = "按截止时间扣除耗时上界(${effectiveDurationMin}m)、准备(${input.config.preparationMinutes}m)与缓冲(${input.config.safetyBufferMinutes}m)，计划于 $latestSafe 唤醒。"
+            explanation = "按截止时间扣除耗时上界(${effectiveDurationMin}分钟)、准备(${input.config.preparationMinutes}分钟)与缓冲(${input.config.safetyBufferMinutes}分钟)，计划于 ${formatLocal(latestSafe)} 唤醒。"
         )
     }
 }

@@ -1,12 +1,29 @@
 package com.letmesleep.app.ui.components
 
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.max
+
+data class ParsedDecisionReason(
+    val aiAnalysis: String,
+    val wakeCalculation: String,
+    val policyTrace: String
+)
 
 /**
  * Pure Kotlin semantic formatters so the UI never leaks raw backend enum names.
  */
 object UiFormatters {
+
+    private val isoTimestampRegex = Regex(
+        """\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})"""
+    )
+    private val friendlyDateTimeFmt = DateTimeFormatter.ofPattern("MM月dd日 HH:mm")
+    private val shortTimeFmt = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+    private val clockOnlyFmt = DateTimeFormatter.ofPattern("HH:mm")
 
     fun formatRestMode(mode: String): String = when (mode.uppercase(Locale.ROOT)) {
         "NIGHT" -> "夜间睡眠"
@@ -161,5 +178,121 @@ object UiFormatters {
         in 12..14 -> "午后小憩片刻"
         in 15..18 -> "下午好，保持精力"
         else -> "晚上好，准备休息"
+    }
+
+    fun formatIsoToFriendlyLocal(iso: String?, zoneId: ZoneId = ZoneId.systemDefault()): String? {
+        if (iso.isNullOrBlank()) return null
+        val instant = runCatching { OffsetDateTime.parse(iso.trim()).toInstant() }
+            .recoverCatching { Instant.parse(iso.trim()) }
+            .getOrNull() ?: return iso
+        return friendlyDateTimeFmt.format(instant.atZone(zoneId))
+    }
+
+    fun humanizeText(raw: String, zoneId: ZoneId = ZoneId.systemDefault()): String {
+        if (raw.isBlank()) return ""
+        var out = isoTimestampRegex.replace(raw) { match ->
+            val inst = runCatching { OffsetDateTime.parse(match.value).toInstant() }
+                .recoverCatching { Instant.parse(match.value) }
+                .getOrNull()
+            if (inst != null) shortTimeFmt.format(inst.atZone(zoneId)) else match.value
+        }
+        out = out
+            .replace("Default fallback -> SMART", "默认智能联合判断")
+            .replace("ALWAYS_WAKE", "必醒提醒")
+            .replace("HIGH_ATTENTION", "高关注判断")
+            .replace("LOW_ATTENTION", "尽量静默")
+            .replace("NEVER_WAKE", "硬静默")
+            .replace("SMART", "智能联合判断")
+            .replace("IMMEDIATE", "立即处理")
+            .replace("CRITICAL", "极高风险")
+            .replace("HIGH", "高风险")
+            .replace("MEDIUM", "中等风险")
+            .replace("LOW", "低风险")
+        return out.trim()
+    }
+
+    fun parseDecisionParts(
+        rawReason: String,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): ParsedDecisionReason {
+        val parts = rawReason.split(" | ").map { it.trim() }.filter { it.isNotEmpty() }
+        var aiAnalysis = ""
+        var wakeCalc = ""
+        var policyTrace = ""
+        for (part in parts) {
+            when {
+                part.startsWith("策略:") -> {
+                    policyTrace = humanizeText(part.removePrefix("策略:").trim(), zoneId)
+                }
+                wakeCalc.isEmpty() && (
+                    part.contains("唤醒") ||
+                        part.contains("摘要") ||
+                        part.contains("提醒") ||
+                        part.contains("截止时间")
+                    ) && part != parts.firstOrNull() -> {
+                    wakeCalc = humanizeText(part, zoneId)
+                }
+                aiAnalysis.isEmpty() -> {
+                    aiAnalysis = humanizeText(part, zoneId)
+                }
+                wakeCalc.isEmpty() -> {
+                    wakeCalc = humanizeText(part, zoneId)
+                }
+                else -> {
+                    aiAnalysis = "$aiAnalysis；${humanizeText(part, zoneId)}"
+                }
+            }
+        }
+        if (aiAnalysis.isEmpty()) {
+            aiAnalysis = humanizeText(rawReason, zoneId).ifBlank { "未记录具体分析说明" }
+        }
+        if (wakeCalc.isEmpty()) {
+            wakeCalc = "按当前消息内容与休息策略直接判定，无需额外倒推时间。"
+        }
+        if (policyTrace.isEmpty()) {
+            policyTrace = "默认智能联合判断"
+        }
+        return ParsedDecisionReason(
+            aiAnalysis = aiAnalysis,
+            wakeCalculation = wakeCalc,
+            policyTrace = policyTrace
+        )
+    }
+
+    fun friendlyDecisionSummary(
+        action: String,
+        targetWakeAtMillis: Long?,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val upper = action.uppercase(Locale.ROOT)
+        val isShadow = upper.startsWith("SHADOW_")
+        val core = if (isShadow) upper.removePrefix("SHADOW_") else upper
+        val timeStr = targetWakeAtMillis?.let {
+            clockOnlyFmt.format(Instant.ofEpochMilli(it).atZone(zoneId))
+        }
+
+        val coreSentence = when (core) {
+            "WAKE_IMMEDIATE" -> if (isShadow) {
+                "若开启真实值守，会立即响铃叫醒你"
+            } else {
+                "已触发立即响铃叫醒你"
+            }
+            "SCHEDULE_WAKE" -> if (timeStr != null) {
+                if (isShadow) "若开启真实值守，会在 $timeStr 提前叫醒你"
+                else "已为你预约 $timeStr 的安全唤醒闹钟"
+            } else {
+                if (isShadow) "若开启真实值守，会为你设置提前唤醒闹钟"
+                else "已为你设置安全唤醒闹钟"
+            }
+            "DEFER_TO_SESSION_END" -> if (timeStr != null) {
+                "时间充裕，可等到 $timeStr 正常起床时一并提醒"
+            } else {
+                "时间充裕，可等到正常结束休息时一并提醒"
+            }
+            "IGNORE_TO_SUMMARY" -> "无需打扰睡眠，仅为你记入本次休息简报"
+            "NONE" -> "本次未产生新的唤醒动作"
+            else -> formatWakeAction(action)
+        }
+        return if (isShadow) "影子演练：$coreSentence" else coreSentence
     }
 }

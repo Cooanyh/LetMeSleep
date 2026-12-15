@@ -250,7 +250,10 @@ fun InboxScreen(
                     Text("消息", style = MaterialTheme.typography.headlineMedium, color = IosPalette.LabelPrimary)
                     Text("按应用与会话归档的真实通知", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     CompactStatusBadge(
                         text = "来源开关",
                         icon = Icons.Default.Tune,

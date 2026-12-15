@@ -55,8 +55,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -107,18 +109,19 @@ class MainActivity : ComponentActivity() {
                     .observeRecent()
                     .collectAsState(initial = emptyList())
 
+                val currentPage by remember { derivedStateOf { pagerState.currentPage } }
                 val (backdropAccent, backdropSecondary) = when {
                     activeSession?.guardMode == GuardMode.REAL.name ->
                         IosPalette.EmeraldGuard to IosPalette.AccentBlue
                     activeSession != null ->
                         IosPalette.IceBlue to IosPalette.AuroraIndigo
-                    pagerState.currentPage == 1 ->
+                    currentPage == 1 ->
                         IosPalette.IceBlue to IosPalette.AuroraIndigo
-                    pagerState.currentPage == 2 ->
+                    currentPage == 2 ->
                         IosPalette.AuroraViolet to IosPalette.AccentBlue
-                    pagerState.currentPage == 3 ->
+                    currentPage == 3 ->
                         IosPalette.AuroraIndigo to IosPalette.IceBlue
-                    pagerState.currentPage == 4 ->
+                    currentPage == 4 ->
                         IosPalette.AccentBlue to IosPalette.AuroraIndigo
                     else ->
                         IosPalette.AccentBlue to IosPalette.AuroraViolet
@@ -143,7 +146,7 @@ class MainActivity : ComponentActivity() {
 
                     HorizontalPager(
                         state = pagerState,
-                        beyondViewportPageCount = 2,
+                        beyondViewportPageCount = 1,
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
                         val pageModifier = contentModifier.graphicsLayer {
@@ -206,13 +209,13 @@ class MainActivity : ComponentActivity() {
                     }
 
                     NocturneFloatingTabBar(
-                        selectedTab = pagerState.currentPage,
-                        pagerFraction = pagerState.currentPage + pagerState.currentPageOffsetFraction,
+                        selectedTab = currentPage,
+                        pagerFractionProvider = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
                         isGuardActive = activeSession != null,
                         hasCoverageGap = gaps.isNotEmpty(),
                         onSelectTab = { idx ->
                             showDiagnostics = false
-                            if (idx != pagerState.currentPage) {
+                            if (idx != currentPage) {
                                 scope.launch {
                                     pagerState.animateScrollToPage(
                                         page = idx,
@@ -238,9 +241,33 @@ private data class NavTabItem(
 )
 
 @Composable
+private fun PulsingStatusDot(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val infinite = rememberInfiniteTransition(label = "tab_pulse")
+    val alphaState = infinite.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "tab_dot_pulse"
+    )
+    Box(
+        modifier = modifier
+            .size(6.dp)
+            .graphicsLayer { alpha = alphaState.value }
+            .clip(CircleShape)
+            .background(color)
+    )
+}
+
+@Composable
 private fun NocturneFloatingTabBar(
     selectedTab: Int,
-    pagerFraction: Float,
+    pagerFractionProvider: () -> Float,
     isGuardActive: Boolean,
     hasCoverageGap: Boolean,
     onSelectTab: (Int) -> Unit,
@@ -264,22 +291,6 @@ private fun NocturneFloatingTabBar(
         )
     )
 
-    val pulseAlpha: Float = if (isGuardActive) {
-        val infinite = rememberInfiniteTransition(label = "tab_pulse")
-        val a by infinite.animateFloat(
-            initialValue = 0.45f,
-            targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(1100, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "tab_dot_pulse"
-        )
-        a
-    } else {
-        0f
-    }
-
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -296,16 +307,21 @@ private fun NocturneFloatingTabBar(
         ) {
             val tabWidthPx = with(density) { (maxWidth / tabs.size).toPx() }
             val tabWidth = maxWidth / tabs.size
-            val clampedFraction = pagerFraction.coerceIn(0f, (tabs.size - 1).toFloat())
-            val dragFrac = abs(clampedFraction - clampedFraction.roundToInt())
-            val stretchScaleX = 1f + 0.20f * dragFrac
+            val maxIndex = (tabs.size - 1).toFloat()
 
             Box(
                 modifier = Modifier
-                    .offset { IntOffset((tabWidthPx * clampedFraction).roundToInt(), 0) }
+                    .offset {
+                        val clamped = pagerFractionProvider().coerceIn(0f, maxIndex)
+                        IntOffset((tabWidthPx * clamped).roundToInt(), 0)
+                    }
                     .width(tabWidth)
                     .fillMaxHeight()
-                    .graphicsLayer { scaleX = stretchScaleX }
+                    .graphicsLayer {
+                        val clamped = pagerFractionProvider().coerceIn(0f, maxIndex)
+                        val dragFrac = abs(clamped - clamped.roundToInt())
+                        scaleX = 1f + 0.20f * dragFrac
+                    }
                     .clip(RoundedCornerShape(22.dp))
                     .background(
                         Brush.verticalGradient(
@@ -362,14 +378,11 @@ private fun NocturneFloatingTabBar(
                                     }
                             )
                             if (index == 0 && isGuardActive) {
-                                Box(
+                                PulsingStatusDot(
+                                    color = IosPalette.Green,
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .offset(x = 5.dp, y = (-2).dp)
-                                        .size(6.dp)
-                                        .graphicsLayer { alpha = pulseAlpha }
-                                        .clip(CircleShape)
-                                        .background(IosPalette.Green)
                                 )
                             } else if (index == 1 && hasCoverageGap) {
                                 Box(
