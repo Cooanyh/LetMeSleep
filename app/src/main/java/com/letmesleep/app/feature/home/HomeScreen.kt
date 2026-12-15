@@ -7,6 +7,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,9 +18,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddAlarm
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bedtime
@@ -32,8 +38,10 @@ import androidx.compose.material.icons.filled.WbTwilight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -61,6 +69,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.letmesleep.app.AppContainer
+import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.domain.model.AiProviderStatus
 import com.letmesleep.app.domain.policy.RestMode
 import com.letmesleep.app.domain.session.GuardMode
@@ -69,7 +78,11 @@ import com.letmesleep.app.ui.components.IosGroupedSection
 import com.letmesleep.app.ui.components.IosInsetDivider
 import com.letmesleep.app.ui.components.IosSegmentedControl
 import com.letmesleep.app.ui.components.IosSettingsRow
+import com.letmesleep.app.ui.components.NocturneGlassCard
+import com.letmesleep.app.ui.components.NocturnePrimaryButton
+import com.letmesleep.app.ui.components.NocturneQuickChip
 import com.letmesleep.app.ui.components.PrecisionSleepDial
+import com.letmesleep.app.ui.components.UiFormatters
 import com.letmesleep.app.ui.theme.IosPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -90,8 +103,13 @@ fun HomeScreen(
 ) {
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val settings by container.settingsRepository.settings.collectAsState(initial = AppSettings())
     val activeSession by container.database.restSessionDao().observeActiveSession().collectAsState(initial = null)
     val activePlans by container.database.wakePlanDao().observeActivePlans().collectAsState(initial = emptyList())
+    val sessionMessages by (activeSession?.let {
+        container.database.notificationDao().observeMessagesForSession(it.id)
+    } ?: kotlinx.coroutines.flow.flowOf(emptyList())).collectAsState(initial = emptyList())
+
     val dndRuleStatus by container.dndController.ruleStatus.collectAsState()
     val aiStatus by container.aiProvider.status.collectAsState()
     val nlsConnected by container.listenerConnectionTracker.isConnected.collectAsState()
@@ -112,27 +130,53 @@ fun HomeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    var prefsHydrated by remember { mutableStateOf(false) }
     var selectedMode by remember { mutableStateOf(RestMode.NIGHT) }
     var selectedGuard by remember { mutableStateOf(GuardMode.SHADOW) }
     var nightWakeHour by remember { mutableIntStateOf(7) }
     var nightWakeMinute by remember { mutableIntStateOf(30) }
     var nightManualEnd by remember { mutableStateOf(false) }
-
     var napDurationMin by remember { mutableIntStateOf(30) }
+
+    LaunchedEffect(settings) {
+        if (!prefsHydrated) {
+            selectedMode = runCatching { RestMode.valueOf(settings.lastRestMode) }.getOrDefault(RestMode.NIGHT)
+            selectedGuard = runCatching { GuardMode.valueOf(settings.lastGuardMode) }.getOrDefault(GuardMode.SHADOW)
+            nightWakeHour = settings.nightWakeHour
+            nightWakeMinute = settings.nightWakeMinute
+            nightManualEnd = settings.nightManualEnd
+            napDurationMin = settings.napDurationMinutes
+            prefsHydrated = true
+        }
+    }
+
     var showTimeSheet by remember { mutableStateOf(false) }
     var showNapSheet by remember { mutableStateOf(false) }
     var actionFeedback by remember { mutableStateOf("") }
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(activeSession?.id) {
-        while (activeSession != null) {
+        while (true) {
             nowMillis = System.currentTimeMillis()
-            delay(1000L)
+            delay(if (activeSession != null) 1000L else 15_000L)
         }
     }
 
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
     val clockFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
+    fun persistPrefs() {
+        scope.launch {
+            container.settingsRepository.updateRestPreferences(
+                nightWakeHour = nightWakeHour,
+                nightWakeMinute = nightWakeMinute,
+                nightManualEnd = nightManualEnd,
+                napDurationMinutes = napDurationMin,
+                lastRestMode = selectedMode.name,
+                lastGuardMode = selectedGuard.name
+            )
+        }
+    }
 
     if (showTimeSheet) {
         val pickerState = rememberTimePickerState(
@@ -143,7 +187,7 @@ fun HomeScreen(
         ModalBottomSheet(
             onDismissRequest = { showTimeSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = IosPalette.GroupedSurface
+            containerColor = IosPalette.DeepNightSurface
         ) {
             Column(
                 modifier = Modifier
@@ -151,7 +195,7 @@ fun HomeScreen(
                     .padding(horizontal = 24.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("设定起床时间", style = MaterialTheme.typography.titleMedium)
+                Text("设定起床时间", style = MaterialTheme.typography.titleMedium, color = IosPalette.LabelPrimary)
                 Spacer(modifier = Modifier.height(16.dp))
                 TimePicker(state = pickerState)
                 Spacer(modifier = Modifier.height(12.dp))
@@ -163,6 +207,7 @@ fun HomeScreen(
                         onClick = {
                             nightManualEnd = true
                             showTimeSheet = false
+                            persistPrefs()
                         },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -174,6 +219,7 @@ fun HomeScreen(
                             nightWakeMinute = pickerState.minute
                             nightManualEnd = false
                             showTimeSheet = false
+                            persistPrefs()
                         },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
@@ -191,7 +237,7 @@ fun HomeScreen(
         ModalBottomSheet(
             onDismissRequest = { showNapSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = IosPalette.GroupedSurface
+            containerColor = IosPalette.DeepNightSurface
         ) {
             Column(
                 modifier = Modifier
@@ -199,7 +245,7 @@ fun HomeScreen(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("选择小憩时长", style = MaterialTheme.typography.titleMedium)
+                Text("选择小憩时长", style = MaterialTheme.typography.titleMedium, color = IosPalette.LabelPrimary)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -209,6 +255,7 @@ fun HomeScreen(
                             onClick = {
                                 napDurationMin = mins
                                 showNapSheet = false
+                                persistPrefs()
                             },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -229,6 +276,7 @@ fun HomeScreen(
                             onClick = {
                                 napDurationMin = mins
                                 showNapSheet = false
+                                persistPrefs()
                             },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -252,6 +300,7 @@ fun HomeScreen(
                     onClick = {
                         napDurationMin = (customText.toIntOrNull() ?: napDurationMin).coerceIn(1, 360)
                         showNapSheet = false
+                        persistPrefs()
                     },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -263,10 +312,14 @@ fun HomeScreen(
         }
     }
 
+    val currentHour = remember(nowMillis) {
+        Calendar.getInstance().apply { timeInMillis = nowMillis }.get(Calendar.HOUR_OF_DAY)
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             Row(
@@ -276,9 +329,21 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("我要睡觉", style = MaterialTheme.typography.headlineMedium, color = IosPalette.LabelPrimary)
-                    Text("你负责休息，我负责留意世界", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (activeSession != null) {
+                            "${UiFormatters.formatRestMode(activeSession!!.mode)}值守中"
+                        } else {
+                            UiFormatters.greetingForHour(currentHour)
+                        },
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = IosPalette.LabelPrimary
+                    )
+                    Text(
+                        text = if (activeSession != null) "正在为你过滤干扰并评估紧急事件" else "你负责休息，我负责留意世界",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IosPalette.LabelSecondary
+                    )
                 }
                 CompactStatusBadge(
                     text = if (health.canStartRealGuard) "系统就绪" else "需授权(${health.blockingReasons.size})",
@@ -289,28 +354,35 @@ fun HomeScreen(
             }
         }
 
-        if (!health.canStartRealGuard || aiStatus != AiProviderStatus.CONNECTED) {
+        if (activeSession == null && (!health.canStartRealGuard || aiStatus != AiProviderStatus.CONNECTED)) {
             item {
-                IosGroupedSection(header = "快速配置指引") {
-                    IosSettingsRow(
-                        icon = Icons.Default.Shield,
-                        iconTint = if (health.canStartRealGuard) IosPalette.Green else IosPalette.Amber,
-                        title = "1. 系统能力与测试闹钟",
-                        valueText = if (health.canStartRealGuard) "已就绪" else "去授权",
-                        valueColor = if (health.canStartRealGuard) IosPalette.Green else IosPalette.AccentBlue,
-                        showChevron = true,
-                        onClick = onOpenDiagnostics
-                    )
-                    IosInsetDivider()
-                    IosSettingsRow(
-                        icon = Icons.Default.AutoAwesome,
-                        iconTint = if (aiStatus == AiProviderStatus.CONNECTED) IosPalette.Green else IosPalette.AccentBlue,
-                        title = "2. 配置 AI 与个人背景",
-                        valueText = if (aiStatus == AiProviderStatus.CONNECTED) "已连接" else "去设置",
-                        valueColor = if (aiStatus == AiProviderStatus.CONNECTED) IosPalette.Green else IosPalette.AccentBlue,
-                        showChevron = true,
-                        onClick = onOpenSettings
-                    )
+                NocturneGlassCard(cornerRadiusDp = 16) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!health.canStartRealGuard) {
+                            CompactStatusBadge(
+                                text = "1. 完成系统授权",
+                                icon = Icons.Default.Shield,
+                                color = IosPalette.Amber,
+                                onClick = onOpenDiagnostics,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (aiStatus != AiProviderStatus.CONNECTED) {
+                            CompactStatusBadge(
+                                text = "2. 连接 AI 服务",
+                                icon = Icons.Default.AutoAwesome,
+                                color = IosPalette.IceBlue,
+                                onClick = onOpenSettings,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -319,7 +391,7 @@ fun HomeScreen(
             AnimatedContent(
                 targetState = activeSession,
                 transitionSpec = {
-                    (fadeIn(tween(240)) + slideInVertically(spring(0.85f, 380f)) { it / 20 })
+                    (fadeIn(tween(260)) + slideInVertically(spring(0.85f, 380f)) { it / 20 })
                         .togetherWith(fadeOut(tween(160)))
                 },
                 label = "session_state_switch"
@@ -327,7 +399,8 @@ fun HomeScreen(
                 if (session != null) {
                     val isReal = session.guardMode == GuardMode.REAL.name
                     val endLabel = session.plannedEndAtMillis?.let { clockFmt.format(Date(it)) } ?: "自然醒"
-                    val modeTitle = if (session.mode == RestMode.NIGHT.name) "夜间值守中" else "小憩值守中"
+                    val modeTitle = UiFormatters.formatRestMode(session.mode)
+                    val guardLabel = UiFormatters.formatGuardMode(session.guardMode)
                     val plannedEnd = session.plannedEndAtMillis
                     val realProgress = if (plannedEnd != null && plannedEnd > session.startAtMillis) {
                         ((nowMillis - session.startAtMillis).toFloat() / (plannedEnd - session.startAtMillis).toFloat())
@@ -335,6 +408,7 @@ fun HomeScreen(
                     } else {
                         1f
                     }
+                    val elapsedClock = UiFormatters.formatElapsedClock(nowMillis - session.startAtMillis)
 
                     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Column(
@@ -344,14 +418,73 @@ fun HomeScreen(
                             PrecisionSleepDial(
                                 progress = realProgress,
                                 primaryLabel = endLabel,
-                                secondaryLabel = "$modeTitle · ${if (isReal) "真实值守" else "影子模式"}",
+                                secondaryLabel = "$modeTitle · $guardLabel",
+                                badgeText = "已守护 $elapsedClock",
                                 accentColor = if (isReal) IosPalette.Green else IosPalette.IceBlue,
                                 interactive = false,
                                 breathing = true
                             )
                         }
 
-                        IosGroupedSection(header = "会话状态") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SessionMetricCard(
+                                label = "已守护",
+                                value = UiFormatters.formatDurationChinese(nowMillis - session.startAtMillis),
+                                accent = IosPalette.IceBlue,
+                                modifier = Modifier.weight(1f)
+                            )
+                            SessionMetricCard(
+                                label = "捕获消息",
+                                value = "${sessionMessages.size} 条",
+                                accent = IosPalette.AccentBlue,
+                                modifier = Modifier.weight(1f)
+                            )
+                            SessionMetricCard(
+                                label = "待唤醒",
+                                value = "${activePlans.size} 个",
+                                accent = if (activePlans.isNotEmpty()) IosPalette.Amber else IosPalette.Green,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        if (session.plannedEndAtMillis != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        val res = container.restSessionManager.extendActiveSession(10)
+                                        actionFeedback = res.fold(
+                                            onSuccess = {
+                                                val nextEnd = it.plannedEndAtMillis?.let { ms -> clockFmt.format(Date(ms)) } ?: ""
+                                                "已延长 10 分钟，新结束时间 $nextEnd"
+                                            },
+                                            onFailure = { "延长失败: ${it.message}" }
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(0.75.dp, IosPalette.IceBlue.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AddAlarm,
+                                    contentDescription = null,
+                                    tint = IosPalette.IceBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "  延长休息 10 分钟",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = IosPalette.IceBlue
+                                )
+                            }
+                        }
+
+                        IosGroupedSection(header = "值守详情") {
                             IosSettingsRow(
                                 icon = Icons.Default.Bedtime,
                                 iconTint = IosPalette.AccentBlue,
@@ -360,35 +493,33 @@ fun HomeScreen(
                             )
                             IosInsetDivider()
                             IosSettingsRow(
-                                icon = Icons.Default.Alarm,
-                                iconTint = IosPalette.Amber,
-                                title = "待执行唤醒计划",
-                                valueText = "${activePlans.size} 个"
-                            )
-                            IosInsetDivider()
-                            IosSettingsRow(
                                 icon = Icons.Default.Shield,
                                 iconTint = if (isReal) IosPalette.Green else IosPalette.LabelTertiary,
                                 title = "应用自有勿扰规则",
-                                valueText = dndRuleStatus.name
+                                valueText = UiFormatters.formatDndRuleStatus(dndRuleStatus.name),
+                                valueColor = if (isReal) IosPalette.Green else IosPalette.LabelSecondary
+                            )
+                            IosInsetDivider()
+                            IosSettingsRow(
+                                icon = Icons.Default.Alarm,
+                                iconTint = IosPalette.Amber,
+                                title = "会话状态",
+                                valueText = UiFormatters.formatSessionState(session.state),
+                                valueColor = if (session.state == "DEGRADED") IosPalette.Red else IosPalette.Green
                             )
                         }
 
-                        Button(
+                        NocturnePrimaryButton(
+                            text = "结束休息并生成简报",
+                            accentColor = IosPalette.Red,
+                            secondaryColor = Color(0xFFD9385A),
                             onClick = {
                                 scope.launch {
                                     container.restSessionManager.endActiveSession()
                                     onOpenBriefing()
                                 }
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = IosPalette.Red),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                        ) {
-                            Text("结束休息并生成简报", style = MaterialTheme.typography.labelLarge)
-                        }
+                            }
+                        )
 
                         if (activePlans.isNotEmpty()) {
                             IosGroupedSection(header = "待唤醒计划") {
@@ -418,17 +549,30 @@ fun HomeScreen(
                     }
 
                     val dialSecondary = if (selectedMode == RestMode.NIGHT) {
-                        if (nightManualEnd) "点击设定起床时间" else "拖动刻度或点击微调"
+                        if (nightManualEnd) "点击设定固定起床时间" else "拖动刻度或点击微调"
                     } else {
                         "拖动表盘或点击自选时长"
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    val dialBadge = if (selectedMode == RestMode.NIGHT) {
+                        if (nightManualEnd) {
+                            "最长安全保护 12小时"
+                        } else {
+                            val targetMillis = nextOccurrenceMillis(nightWakeHour, nightWakeMinute)
+                            "预计睡 ${UiFormatters.formatDurationChinese(targetMillis - nowMillis)}"
+                        }
+                    } else {
+                        val wakeAt = nowMillis + napDurationMin * 60_000L
+                        "预计 ${clockFmt.format(Date(wakeAt))} 唤醒"
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         IosSegmentedControl(
                             options = listOf("夜间睡眠", "短时小憩"),
                             selectedIndex = if (selectedMode == RestMode.NIGHT) 0 else 1,
                             onSelect = { idx ->
                                 selectedMode = if (idx == 0) RestMode.NIGHT else RestMode.NAP
+                                persistPrefs()
                             }
                         )
 
@@ -440,6 +584,7 @@ fun HomeScreen(
                                 progress = dialProgress,
                                 primaryLabel = dialPrimary,
                                 secondaryLabel = dialSecondary,
+                                badgeText = dialBadge,
                                 tickCount = if (selectedMode == RestMode.NIGHT) 48 else 36,
                                 accentColor = if (selectedMode == RestMode.NIGHT) IosPalette.AccentBlue else IosPalette.IceBlue,
                                 interactive = true,
@@ -459,8 +604,65 @@ fun HomeScreen(
                                         val step5 = (p * 18).roundToInt().coerceIn(1, 18)
                                         napDurationMin = step5 * 5
                                     }
+                                    persistPrefs()
                                 }
                             )
+                        }
+
+                        if (selectedMode == RestMode.NIGHT) {
+                            val nightPresets = listOf(
+                                Triple("06:30", 6, 30),
+                                Triple("07:00", 7, 0),
+                                Triple("07:30", 7, 30),
+                                Triple("08:00", 8, 0)
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(horizontal = 2.dp)
+                            ) {
+                                items(nightPresets) { (label, h, m) ->
+                                    val isSelected = !nightManualEnd && nightWakeHour == h && nightWakeMinute == m
+                                    NocturneQuickChip(
+                                        label = label,
+                                        selected = isSelected,
+                                        onClick = {
+                                            nightManualEnd = false
+                                            nightWakeHour = h
+                                            nightWakeMinute = m
+                                            persistPrefs()
+                                        }
+                                    )
+                                }
+                                item {
+                                    NocturneQuickChip(
+                                        label = "自然醒",
+                                        selected = nightManualEnd,
+                                        accentColor = IosPalette.AuroraViolet,
+                                        onClick = {
+                                            nightManualEnd = true
+                                            persistPrefs()
+                                        }
+                                    )
+                                }
+                            }
+                        } else {
+                            val napPresets = listOf(15, 20, 30, 45, 60, 90)
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(horizontal = 2.dp)
+                            ) {
+                                items(napPresets) { mins ->
+                                    NocturneQuickChip(
+                                        label = "${mins}分钟",
+                                        selected = napDurationMin == mins,
+                                        accentColor = IosPalette.IceBlue,
+                                        onClick = {
+                                            napDurationMin = mins
+                                            persistPrefs()
+                                        }
+                                    )
+                                }
+                            }
                         }
 
                         IosGroupedSection(
@@ -486,13 +688,14 @@ fun HomeScreen(
                                 icon = if (selectedGuard == GuardMode.REAL) Icons.Default.Shield else Icons.Default.Visibility,
                                 iconTint = if (selectedGuard == GuardMode.REAL) IosPalette.Green else IosPalette.Amber,
                                 title = "真实值守 (DND + 响铃)",
-                                subtitle = if (health.canStartRealGuard) "关闭则以影子模式仅记录模拟决策" else "权限未就绪，请先完成上方第1步授权",
+                                subtitle = if (health.canStartRealGuard) "关闭则以影子模式仅记录模拟决策" else "权限未就绪，请先完成系统授权",
                                 trailing = {
                                     Switch(
                                         checked = selectedGuard == GuardMode.REAL,
                                         enabled = health.canStartRealGuard,
                                         onCheckedChange = { checked ->
                                             selectedGuard = if (checked) GuardMode.REAL else GuardMode.SHADOW
+                                            persistPrefs()
                                         },
                                         colors = SwitchDefaults.colors(
                                             checkedThumbColor = Color.White,
@@ -513,7 +716,12 @@ fun HomeScreen(
                             )
                         }
 
-                        Button(
+                        val isRealSelected = selectedGuard == GuardMode.REAL
+                        NocturnePrimaryButton(
+                            text = if (isRealSelected) "开始真实值守" else "开始影子值守",
+                            icon = if (isRealSelected) Icons.Default.Shield else Icons.Default.Bedtime,
+                            accentColor = if (isRealSelected) IosPalette.EmeraldGuard else IosPalette.AccentBlue,
+                            secondaryColor = if (isRealSelected) IosPalette.IceBlue else IosPalette.AuroraIndigo,
                             onClick = {
                                 scope.launch {
                                     val plannedEnd = when (selectedMode) {
@@ -526,22 +734,14 @@ fun HomeScreen(
                                         plannedEndAtMillis = plannedEnd
                                     )
                                     actionFeedback = res.fold(
-                                        onSuccess = { "已启动${if (it.mode == "NIGHT") "夜间" else "小憩"}（${it.guardMode}）会话" },
+                                        onSuccess = {
+                                            "已启动${UiFormatters.formatRestMode(it.mode)}（${UiFormatters.formatGuardMode(it.guardMode)}）"
+                                        },
                                         onFailure = { "启动失败: ${it.message}" }
                                     )
                                 }
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = IosPalette.AccentBlue),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                        ) {
-                            Text(
-                                text = if (selectedGuard == GuardMode.REAL) "开始真实值守" else "开始影子值守",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
+                            }
+                        )
                     }
                 }
             }
@@ -555,6 +755,38 @@ fun HomeScreen(
                     color = IosPalette.IceBlue
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun SessionMetricCard(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    NocturneGlassCard(
+        cornerRadiusDp = 16,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                color = accent
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = IosPalette.LabelSecondary
+            )
         }
     }
 }

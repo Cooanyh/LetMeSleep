@@ -115,6 +115,54 @@ class RestSessionManager(
         return Result.success(session)
     }
 
+    suspend fun extendActiveSession(extraMinutes: Int): Result<RestSessionEntity> {
+        if (extraMinutes <= 0) {
+            return Result.failure(IllegalArgumentException("延长时间必须大于 0 分钟"))
+        }
+        val active = restSessionDao.getActiveSession()
+            ?: return Result.failure(IllegalStateException("当前没有进行中的休息会话"))
+        if (active.state != SessionState.ACTIVE.name) {
+            return Result.failure(IllegalStateException("当前会话状态不支持延长"))
+        }
+        val currentEnd = active.plannedEndAtMillis
+            ?: return Result.failure(IllegalStateException("自然醒会话无需延长定时"))
+
+        val newEndMillis = currentEnd + extraMinutes * 60_000L
+        val updatedSession = active.copy(plannedEndAtMillis = newEndMillis)
+        restSessionDao.upsert(updatedSession)
+
+        if (active.guardMode == GuardMode.REAL.name) {
+            val activePlans = wakePlanDao.getActivePlansForSession(active.id)
+            activePlans.filter { it.planType == "SESSION_END" }.forEach { oldPlan ->
+                outboxProcessor.enqueueCancel(oldPlan)
+            }
+            val newPlanId = UUID.randomUUID().toString()
+            val mode = runCatching { RestMode.valueOf(active.mode) }.getOrDefault(RestMode.NAP)
+            val nextRevision = (activePlans.filter { it.planType == "SESSION_END" }.maxOfOrNull { it.revision } ?: 1) + 1
+            outboxProcessor.enqueueSchedule(
+                WakePlanEntity(
+                    id = newPlanId,
+                    sessionId = active.id,
+                    eventId = null,
+                    planType = "SESSION_END",
+                    revision = nextRevision,
+                    targetAtMillis = newEndMillis,
+                    latestSafeWakeAtMillis = newEndMillis,
+                    state = "PENDING",
+                    alarmIdentity = "letmesleep://alarm/plan/$newPlanId",
+                    title = if (mode == RestMode.NIGHT) "夜间睡眠结束" else "小憩结束",
+                    reason = "已延长 ${extraMinutes} 分钟，到达计划结束时间"
+                )
+            )
+            val errors = outboxProcessor.flushPending()
+            if (errors.isNotEmpty()) {
+                markSessionDegraded("延长会话闹钟调度失败: ${errors.first()}")
+                return Result.failure(IllegalStateException("延长闹钟调度失败: ${errors.first()}"))
+            }
+        }
+        return Result.success(updatedSession)
+    }
+
     suspend fun endActiveSession(): Result<Unit> {
         val active = restSessionDao.getActiveSession() ?: return Result.success(Unit)
         restSessionDao.upsert(active.copy(state = SessionState.ENDING.name))

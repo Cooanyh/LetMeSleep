@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
@@ -24,6 +26,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -36,6 +40,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.letmesleep.app.AppContainer
 import com.letmesleep.app.data.db.SourcePolicyEntity
@@ -47,10 +52,13 @@ import com.letmesleep.app.domain.policy.PolicyScopeType
 import com.letmesleep.app.domain.policy.PolicyStrategy
 import com.letmesleep.app.domain.policy.RestMode
 import com.letmesleep.app.domain.policy.SourcePolicyRule
+import com.letmesleep.app.ui.components.CompactStatusBadge
 import com.letmesleep.app.ui.components.IosGroupedSection
 import com.letmesleep.app.ui.components.IosInsetDivider
 import com.letmesleep.app.ui.components.IosSegmentedControl
 import com.letmesleep.app.ui.components.IosSettingsRow
+import com.letmesleep.app.ui.components.NocturneGlassCard
+import com.letmesleep.app.ui.components.UiFormatters
 import com.letmesleep.app.ui.theme.IosPalette
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -69,6 +77,7 @@ fun PolicyScreen(
     var previewMode by remember { mutableStateOf(RestMode.NIGHT) }
     var showCreateSheet by remember { mutableStateOf(false) }
 
+    var editingRuleId by remember { mutableStateOf<String?>(null) }
     var selectedScopeType by remember { mutableStateOf(PolicyScopeType.APP) }
     var selectedScopeId by remember { mutableStateOf(SourceApp.WECHAT.name) }
     var selectedMode by remember { mutableStateOf(PolicyModeScope.ALL) }
@@ -90,11 +99,29 @@ fun PolicyScreen(
         }
     }
 
+    fun openNewRuleSheet() {
+        editingRuleId = null
+        selectedScopeType = PolicyScopeType.APP
+        selectedScopeId = SourceApp.WECHAT.name
+        selectedMode = PolicyModeScope.ALL
+        selectedStrategy = PolicyStrategy.SMART
+        showCreateSheet = true
+    }
+
+    fun openEditRuleSheet(rule: SourcePolicyEntity) {
+        editingRuleId = rule.id
+        selectedScopeType = runCatching { PolicyScopeType.valueOf(rule.scopeType) }.getOrDefault(PolicyScopeType.APP)
+        selectedScopeId = rule.scopeId
+        selectedMode = runCatching { PolicyModeScope.valueOf(rule.mode) }.getOrDefault(PolicyModeScope.ALL)
+        selectedStrategy = runCatching { PolicyStrategy.valueOf(rule.strategy) }.getOrDefault(PolicyStrategy.SMART)
+        showCreateSheet = true
+    }
+
     val saveRuleAction = {
         scope.launch {
             container.database.sourcePolicyDao().upsert(
                 SourcePolicyEntity(
-                    id = UUID.randomUUID().toString(),
+                    id = editingRuleId ?: UUID.randomUUID().toString(),
                     scopeType = selectedScopeType.name,
                     scopeId = selectedScopeId,
                     mode = selectedMode.name,
@@ -104,14 +131,16 @@ fun PolicyScreen(
                 )
             )
             showCreateSheet = false
+            editingRuleId = null
         }
     }
 
     if (showNeverWakeWarning) {
         AlertDialog(
             onDismissRequest = { showNeverWakeWarning = false },
-            title = { Text("确认设置 NEVER_WAKE（硬静默）？") },
-            text = { Text("NEVER_WAKE 会硬静默匹配来源的所有消息，仅记入休息摘要，存在漏报紧急事项的风险。身份未知的发信人不会被允许命中个人级 NEVER_WAKE。") },
+            containerColor = IosPalette.DeepNightSurface,
+            title = { Text("确认设置硬静默（NEVER_WAKE）？") },
+            text = { Text("硬静默会静默匹配来源的所有消息，仅记入休息摘要，存在漏报紧急事项的风险。身份未知的发信人不会被允许命中个人级硬静默。") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -131,15 +160,20 @@ fun PolicyScreen(
         ModalBottomSheet(
             onDismissRequest = { showCreateSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = IosPalette.GroupedSurface
+            containerColor = IosPalette.DeepNightSurface
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("新建来源规则", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = if (editingRuleId == null) "新建来源规则" else "编辑来源规则",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = IosPalette.LabelPrimary
+                )
 
                 IosSegmentedControl(
                     options = listOf("全局", "应用", "会话", "发信人"),
@@ -187,8 +221,9 @@ fun PolicyScreen(
                         IosGroupedSection {
                             conversations.forEachIndexed { idx, conv ->
                                 if (idx > 0) IosInsetDivider(startPaddingDp = 16)
+                                val appName = runCatching { SourceApp.valueOf(conv.app).displayName }.getOrDefault(conv.app)
                                 IosSettingsRow(
-                                    title = "${conv.app}: ${conv.displayName}",
+                                    title = "$appName: ${conv.displayName}",
                                     valueText = if (selectedScopeId == conv.id) "已选" else null,
                                     valueColor = IosPalette.AccentBlue,
                                     onClick = { selectedScopeId = conv.id }
@@ -231,7 +266,7 @@ fun PolicyScreen(
                 }
 
                 IosSegmentedControl(
-                    options = listOf("全部模式", "夜间", "小憩"),
+                    options = listOf("全部模式", "仅夜间", "仅小憩"),
                     selectedIndex = selectedMode.ordinal,
                     onSelect = { selectedMode = PolicyModeScope.entries[it] }
                 )
@@ -240,7 +275,7 @@ fun PolicyScreen(
                     PolicyStrategy.entries.forEachIndexed { idx, st ->
                         if (idx > 0) IosInsetDivider(startPaddingDp = 16)
                         IosSettingsRow(
-                            title = strategyLabel(st),
+                            title = UiFormatters.formatPolicyStrategy(st.name),
                             valueText = if (selectedStrategy == st) "已选" else null,
                             valueColor = IosPalette.AccentBlue,
                             onClick = { selectedStrategy = st }
@@ -284,10 +319,29 @@ fun PolicyScreen(
             ) {
                 Column {
                     Text("规则", style = MaterialTheme.typography.headlineMedium, color = IosPalette.LabelPrimary)
-                    Text("发信人 → 会话 → 联系人 → 应用 → 全局", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
+                    Text("按来源层级覆盖与继承命中策略", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
                 }
-                IconButton(onClick = { showCreateSheet = true }) {
-                    Icon(Icons.Default.Add, contentDescription = "新建规则", tint = IosPalette.AccentBlue)
+                CompactStatusBadge(
+                    text = "新建规则",
+                    icon = Icons.Default.Add,
+                    color = IosPalette.AccentBlue,
+                    onClick = { openNewRuleSheet() }
+                )
+            }
+        }
+
+        item {
+            NocturneGlassCard(cornerRadiusDp = 16) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("优先级覆盖顺序", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
+                    Text(
+                        text = "群内发信人  >  指定会话  >  应用  >  全局默认",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = IosPalette.IceBlue
+                    )
                 }
             }
         }
@@ -308,7 +362,8 @@ fun PolicyScreen(
                 )
             } else {
                 conversations.take(4).map { conv ->
-                    "${conv.app} · ${conv.displayName}" to MessageSource(
+                    val appName = runCatching { SourceApp.valueOf(conv.app).displayName }.getOrDefault(conv.app)
+                    "$appName · ${conv.displayName}" to MessageSource(
                         app = runCatching { SourceApp.valueOf(conv.app) }.getOrDefault(SourceApp.OTHER),
                         conversationId = conv.id,
                         senderId = null,
@@ -327,19 +382,22 @@ fun PolicyScreen(
                         iconTint = IosPalette.AccentBlue,
                         title = label,
                         subtitle = resolved.trace.lastOrNull().orEmpty(),
-                        valueText = resolved.strategy.name,
-                        valueColor = IosPalette.IceBlue
+                        valueText = UiFormatters.formatPolicyStrategyShort(resolved.strategy.name),
+                        valueColor = strategyColor(resolved.strategy.name)
                     )
                 }
             }
         }
 
         item {
-            IosGroupedSection(header = "已保存规则 (${policies.size})") {
+            IosGroupedSection(
+                header = "已保存规则 (${policies.size})",
+                footer = if (policies.isNotEmpty()) "点击规则可编辑策略，或使用开关临时停用" else null
+            ) {
                 if (policies.isEmpty()) {
                     IosSettingsRow(
                         title = "暂无自定义规则",
-                        subtitle = "点击右上角 + 添加应用或会话级规则"
+                        subtitle = "点击右上角「新建规则」添加应用或会话级规则"
                     )
                 } else {
                     val convMap = remember(conversations) { conversations.associateBy { it.id } }
@@ -348,7 +406,10 @@ fun PolicyScreen(
                         if (idx > 0) IosInsetDivider()
                         val readableTitle = when (rule.scopeType) {
                             PolicyScopeType.GLOBAL.name -> "全局默认规则"
-                            PolicyScopeType.APP.name -> "应用 · ${rule.scopeId}"
+                            PolicyScopeType.APP.name -> {
+                                val appLabel = runCatching { SourceApp.valueOf(rule.scopeId).displayName }.getOrDefault(rule.scopeId)
+                                "应用 · $appLabel"
+                            }
                             PolicyScopeType.CONVERSATION.name -> {
                                 val conv = convMap[rule.scopeId]
                                 if (conv != null) "会话 · ${conv.displayName}" else "会话 · ${rule.scopeId.take(8)}"
@@ -361,16 +422,37 @@ fun PolicyScreen(
                             }
                             else -> "${rule.scopeType}[${rule.scopeId}]"
                         }
+                        val strategyName = UiFormatters.formatPolicyStrategyShort(rule.strategy)
+                        val modeName = UiFormatters.formatPolicyMode(rule.mode)
                         IosSettingsRow(
                             icon = Icons.Default.Shield,
-                            iconTint = if (rule.strategy == "NEVER_WAKE") IosPalette.Red else IosPalette.Green,
+                            iconTint = if (rule.enabled) strategyColor(rule.strategy) else IosPalette.LabelTertiary,
                             title = readableTitle,
-                            subtitle = "${rule.mode} · ${rule.strategy}",
+                            subtitle = "$modeName · $strategyName",
+                            onClick = { openEditRuleSheet(rule) },
                             trailing = {
-                                IconButton(onClick = {
-                                    scope.launch { container.database.sourcePolicyDao().deleteById(rule.id) }
-                                }) {
-                                    Icon(Icons.Default.DeleteOutline, contentDescription = "删除", tint = IosPalette.Red)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Switch(
+                                        checked = rule.enabled,
+                                        onCheckedChange = { checked ->
+                                            scope.launch {
+                                                container.database.sourcePolicyDao().setEnabled(
+                                                    id = rule.id,
+                                                    enabled = checked,
+                                                    updatedAtMillis = System.currentTimeMillis()
+                                                )
+                                            }
+                                        },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = IosPalette.Green
+                                        )
+                                    )
+                                    IconButton(onClick = {
+                                        scope.launch { container.database.sourcePolicyDao().deleteById(rule.id) }
+                                    }) {
+                                        Icon(Icons.Default.DeleteOutline, contentDescription = "删除", tint = IosPalette.Red)
+                                    }
                                 }
                             }
                         )
@@ -381,10 +463,11 @@ fun PolicyScreen(
     }
 }
 
-private fun strategyLabel(strategy: PolicyStrategy): String = when (strategy) {
-    PolicyStrategy.ALWAYS_WAKE -> "ALWAYS_WAKE · 必醒"
-    PolicyStrategy.HIGH_ATTENTION -> "HIGH_ATTENTION · 高关注"
-    PolicyStrategy.SMART -> "SMART · AI 与本地联合判断"
-    PolicyStrategy.LOW_ATTENTION -> "LOW_ATTENTION · 尽量静默"
-    PolicyStrategy.NEVER_WAKE -> "NEVER_WAKE · 硬静默"
+private fun strategyColor(strategy: String): Color = when (strategy) {
+    "ALWAYS_WAKE" -> IosPalette.Red
+    "HIGH_ATTENTION" -> IosPalette.Amber
+    "SMART" -> IosPalette.AccentBlue
+    "LOW_ATTENTION" -> IosPalette.IceBlue
+    "NEVER_WAKE" -> IosPalette.LabelSecondary
+    else -> IosPalette.Green
 }

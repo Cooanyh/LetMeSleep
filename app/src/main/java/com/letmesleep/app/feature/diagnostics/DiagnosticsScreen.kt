@@ -4,6 +4,8 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,6 +34,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -46,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -54,13 +58,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.letmesleep.app.AppContainer
 import com.letmesleep.app.domain.model.AiProviderStatus
-import com.letmesleep.app.domain.model.AppDndRuleStatus
 import com.letmesleep.app.domain.model.CapabilityStatus
 import com.letmesleep.app.domain.model.ListenerConnectionState
 import com.letmesleep.app.ui.components.CompactStatusBadge
 import com.letmesleep.app.ui.components.IosGroupedSection
 import com.letmesleep.app.ui.components.IosInsetDivider
 import com.letmesleep.app.ui.components.IosSettingsRow
+import com.letmesleep.app.ui.components.NocturneGlassCard
+import com.letmesleep.app.ui.components.UiFormatters
 import com.letmesleep.app.ui.theme.IosPalette
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -101,6 +106,22 @@ fun DiagnosticsScreen(
 
     val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
 
+    val nlsOk = health.notificationListenerState == ListenerConnectionState.CONNECTED
+    val postOk = health.postNotifications == CapabilityStatus.GRANTED
+    val exactOk = health.exactAlarm == CapabilityStatus.GRANTED
+    val fsiOk = health.fullScreenIntent == CapabilityStatus.GRANTED ||
+        health.fullScreenIntent == CapabilityStatus.NOT_APPLICABLE
+    val dndOk = health.dndPolicyAccess == CapabilityStatus.GRANTED
+    val bypassDndBlocked = health.alarmChannelDetail.contains("允许绕过勿扰=false")
+    val channelOk = health.alarmChannelReady && !bypassDndBlocked
+
+    val readyCount = listOf(nlsOk, postOk, exactOk, fsiOk, dndOk, channelOk).count { it }
+    val readinessProgress by animateFloatAsState(
+        targetValue = readyCount / 6f,
+        animationSpec = tween(420),
+        label = "readiness_progress"
+    )
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -129,31 +150,43 @@ fun DiagnosticsScreen(
         }
 
         item {
-            IosGroupedSection {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            NocturneGlassCard(cornerRadiusDp = 18) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (health.canStartRealGuard) "真实值守已就绪" else "仅开放影子模式",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = IosPalette.LabelPrimary
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = lastCapturedAt?.let { "最近捕获 ${timeFormat.format(Date(it))}" } ?: "尚无通知捕获记录",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = IosPalette.LabelSecondary
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (health.canStartRealGuard) "真实值守已就绪 ($readyCount/6)" else "核心能力就绪度 ($readyCount/6)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = IosPalette.LabelPrimary
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = lastCapturedAt?.let { "最近捕获 ${timeFormat.format(Date(it))}" } ?: "尚无通知捕获记录",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = IosPalette.LabelSecondary
+                            )
+                        }
+                        CompactStatusBadge(
+                            text = UiFormatters.formatHealthLabel(health.overallHealth.name),
+                            icon = if (health.canStartRealGuard) Icons.Default.CheckCircle else Icons.Default.Warning,
+                            color = if (health.canStartRealGuard) IosPalette.Green else IosPalette.Amber
                         )
                     }
-                    CompactStatusBadge(
-                        text = health.overallHealth.name,
-                        icon = if (health.canStartRealGuard) Icons.Default.CheckCircle else Icons.Default.Warning,
-                        color = if (health.canStartRealGuard) IosPalette.Green else IosPalette.Amber
+                    LinearProgressIndicator(
+                        progress = { readinessProgress },
+                        color = if (health.canStartRealGuard) IosPalette.Green else IosPalette.Amber,
+                        trackColor = IosPalette.ElevatedSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50))
                     )
                 }
             }
@@ -161,7 +194,6 @@ fun DiagnosticsScreen(
 
         item {
             IosGroupedSection(header = "权限与系统通道") {
-                val nlsOk = health.notificationListenerState == ListenerConnectionState.CONNECTED
                 IosSettingsRow(
                     icon = Icons.Default.NotificationsActive,
                     iconTint = if (nlsOk) IosPalette.Green else IosPalette.Amber,
@@ -184,7 +216,6 @@ fun DiagnosticsScreen(
                 )
                 IosInsetDivider()
 
-                val postOk = health.postNotifications == CapabilityStatus.GRANTED
                 IosSettingsRow(
                     icon = Icons.Default.Notifications,
                     iconTint = if (postOk) IosPalette.Green else IosPalette.Amber,
@@ -204,7 +235,6 @@ fun DiagnosticsScreen(
                 )
                 IosInsetDivider()
 
-                val exactOk = health.exactAlarm == CapabilityStatus.GRANTED
                 IosSettingsRow(
                     icon = Icons.Default.Alarm,
                     iconTint = if (exactOk) IosPalette.Green else IosPalette.Amber,
@@ -220,8 +250,6 @@ fun DiagnosticsScreen(
                 )
                 IosInsetDivider()
 
-                val fsiOk = health.fullScreenIntent == CapabilityStatus.GRANTED ||
-                    health.fullScreenIntent == CapabilityStatus.NOT_APPLICABLE
                 IosSettingsRow(
                     icon = Icons.Default.Fullscreen,
                     iconTint = if (fsiOk) IosPalette.Green else IosPalette.Amber,
@@ -237,7 +265,6 @@ fun DiagnosticsScreen(
                 )
                 IosInsetDivider()
 
-                val dndOk = health.dndPolicyAccess == CapabilityStatus.GRANTED
                 IosSettingsRow(
                     icon = Icons.Default.DoNotDisturbOn,
                     iconTint = if (dndOk) IosPalette.Green else IosPalette.Amber,
@@ -253,13 +280,12 @@ fun DiagnosticsScreen(
                 )
                 IosInsetDivider()
 
-                val bypassDndBlocked = health.alarmChannelDetail.contains("允许绕过勿扰=false")
                 IosSettingsRow(
                     icon = Icons.Default.Shield,
-                    iconTint = if (health.alarmChannelReady && !bypassDndBlocked) IosPalette.Green else IosPalette.Amber,
+                    iconTint = if (channelOk) IosPalette.Green else IosPalette.Amber,
                     title = "闹钟通知渠道",
                     subtitle = if (bypassDndBlocked) {
-                        "${health.alarmChannelDetail}。vivo/国产ROM建议点此开启「勿扰时允许打扰」，并在系统应用信息开启「锁屏显示 / 后台弹出界面」。"
+                        "${health.alarmChannelDetail}。建议点此开启「勿扰时允许打扰」，并在系统应用信息开启「锁屏显示 / 后台弹出界面」。"
                     } else {
                         health.alarmChannelDetail
                     },
@@ -272,12 +298,7 @@ fun DiagnosticsScreen(
                     icon = Icons.Default.DoNotDisturbOn,
                     iconTint = IosPalette.LabelTertiary,
                     title = "应用自有 DND 规则",
-                    valueText = when (health.appOwnedDndRule) {
-                        AppDndRuleStatus.ENABLED -> "已启用"
-                        AppDndRuleStatus.DISABLED -> "待机中"
-                        AppDndRuleStatus.UNAVAILABLE -> "不可用"
-                        AppDndRuleStatus.ERROR -> "异常"
-                    }
+                    valueText = UiFormatters.formatDndRuleStatus(health.appOwnedDndRule.name)
                 )
                 IosInsetDivider()
 

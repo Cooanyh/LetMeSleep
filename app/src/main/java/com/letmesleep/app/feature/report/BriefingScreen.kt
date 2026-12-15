@@ -1,5 +1,9 @@
 package com.letmesleep.app.feature.report
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,12 +14,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -33,9 +41,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.letmesleep.app.AppContainer
 import com.letmesleep.app.data.db.EventEntity
+import com.letmesleep.app.ui.components.CompactStatusBadge
 import com.letmesleep.app.ui.components.IosGroupedSection
 import com.letmesleep.app.ui.components.IosInsetDivider
 import com.letmesleep.app.ui.components.IosSettingsRow
+import com.letmesleep.app.ui.components.NocturneGlassCard
+import com.letmesleep.app.ui.components.NocturneQuickChip
+import com.letmesleep.app.ui.components.UiFormatters
 import com.letmesleep.app.ui.theme.IosPalette
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -53,21 +65,32 @@ fun BriefingScreen(
     container: AppContainer,
     modifier: Modifier = Modifier
 ) {
-    val latestSession by container.database.restSessionDao().observeLatestSession().collectAsState(initial = null)
+    val recentSessions by container.database.restSessionDao().observeRecentSessions(10).collectAsState(initial = emptyList())
     val allEvents by container.database.eventDao().observeRecentEvents().collectAsState(initial = emptyList())
     val allDecisions by container.database.eventDao().observeRecentDecisions().collectAsState(initial = emptyList())
     val allGaps by container.database.coverageGapDao().observeRecent().collectAsState(initial = emptyList())
 
-    val events = remember(latestSession?.id, allEvents) {
-        val sid = latestSession?.id
+    var selectedSessionId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(recentSessions) {
+        if (selectedSessionId == null || recentSessions.none { it.id == selectedSessionId }) {
+            selectedSessionId = recentSessions.firstOrNull()?.id
+        }
+    }
+
+    val activeDisplaySession = remember(recentSessions, selectedSessionId) {
+        recentSessions.firstOrNull { it.id == selectedSessionId } ?: recentSessions.firstOrNull()
+    }
+
+    val events = remember(activeDisplaySession?.id, allEvents) {
+        val sid = activeDisplaySession?.id
         if (sid == null) allEvents else allEvents.filter { it.sessionId == sid }
     }
-    val decisions = remember(latestSession?.id, allDecisions) {
-        val sid = latestSession?.id
+    val decisions = remember(activeDisplaySession?.id, allDecisions) {
+        val sid = activeDisplaySession?.id
         if (sid == null) allDecisions else allDecisions.filter { it.sessionId == sid }
     }
-    val gaps = remember(latestSession?.id, allGaps) {
-        val sid = latestSession?.id
+    val gaps = remember(activeDisplaySession?.id, allGaps) {
+        val sid = activeDisplaySession?.id
         if (sid == null) allGaps else allGaps.filter { it.sessionId == sid }
     }
 
@@ -75,6 +98,7 @@ fun BriefingScreen(
     var evidenceItems by remember { mutableStateOf<List<EvidencePreviewItem>>(emptyList()) }
 
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+    val shortChipFmt = remember { SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()) }
 
     LaunchedEffect(selectedEvent?.id) {
         val ev = selectedEvent
@@ -97,7 +121,7 @@ fun BriefingScreen(
         ModalBottomSheet(
             onDismissRequest = { selectedEvent = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = IosPalette.GroupedSurface
+            containerColor = IosPalette.DeepNightSurface
         ) {
             Column(
                 modifier = Modifier
@@ -107,9 +131,9 @@ fun BriefingScreen(
             ) {
                 Text(ev.title, style = MaterialTheme.typography.titleMedium, color = IosPalette.LabelPrimary)
                 Text(
-                    text = "风险 ${ev.risk} · 紧迫度 ${ev.urgency} · 需本人 ${ev.requiresUser} · rev ${ev.revision}",
+                    text = "${UiFormatters.formatRiskLabel(ev.risk)} · ${UiFormatters.formatUrgencyLabel(ev.urgency)} · ${UiFormatters.formatRequiresUser(ev.requiresUser)} · 第${ev.revision}版",
                     style = MaterialTheme.typography.labelMedium,
-                    color = IosPalette.AccentBlue
+                    color = IosPalette.IceBlue
                 )
                 ev.completionDeadlineAtIso?.let {
                     Text("完成截止: $it", style = MaterialTheme.typography.bodySmall, color = IosPalette.Amber)
@@ -143,47 +167,125 @@ fun BriefingScreen(
         item {
             Column(modifier = Modifier.padding(horizontal = 4.dp)) {
                 Text("简报", style = MaterialTheme.typography.headlineMedium, color = IosPalette.LabelPrimary)
-                Text("晨间与小憩结束摘要、唤醒依据与缺口", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
+                Text("休息总结、唤醒依据与安全覆盖状态", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
             }
         }
 
-        item {
-            IosGroupedSection {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    SummaryCounter("事件", events.size.toString(), IosPalette.AccentBlue)
-                    SummaryCounter("决策", decisions.size.toString(), IosPalette.IceBlue)
-                    SummaryCounter("缺口", gaps.size.toString(), if (gaps.isEmpty()) IosPalette.Green else IosPalette.Red)
+        if (recentSessions.size > 1) {
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(recentSessions, key = { it.id }) { session ->
+                        val modeStr = if (session.mode == "NIGHT") "夜间" else "小憩"
+                        val label = "$modeStr · ${shortChipFmt.format(Date(session.startAtMillis))}"
+                        NocturneQuickChip(
+                            label = label,
+                            selected = activeDisplaySession?.id == session.id,
+                            onClick = { selectedSessionId = session.id }
+                        )
+                    }
                 }
             }
         }
 
         item {
-            IosGroupedSection(header = "最近休息会话") {
-                if (latestSession == null) {
-                    IosSettingsRow(title = "尚无休息会话记录", subtitle = "在首页开启一次休息后即可在此查看")
-                } else {
-                    val s = latestSession!!
-                    IosSettingsRow(
-                        icon = Icons.Default.NightsStay,
-                        iconTint = IosPalette.AccentBlue,
-                        title = "${if (s.mode == "NIGHT") "夜间睡眠" else "短时小憩"} (${s.guardMode})",
-                        subtitle = "开始 ${timeFmt.format(Date(s.startAtMillis))}" +
-                            (s.actualEndAtMillis?.let { " · 结束 ${timeFmt.format(Date(it))}" } ?: " · 进行中"),
-                        valueText = s.state,
-                        valueColor = if (s.state == "DEGRADED" || s.state == "FAILED") IosPalette.Red else IosPalette.Green
-                    )
+            AnimatedContent(
+                targetState = activeDisplaySession,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "briefing_hero_switch"
+            ) { session ->
+                NocturneGlassCard(cornerRadiusDp = 20) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        if (session == null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CompactStatusBadge(
+                                    text = "尚无记录",
+                                    icon = Icons.Default.NightsStay,
+                                    color = IosPalette.IceBlue
+                                )
+                                Text(
+                                    text = "在首页开启一次休息后即可查看总结",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = IosPalette.LabelSecondary
+                                )
+                            }
+                        } else {
+                            val endMs = session.actualEndAtMillis ?: System.currentTimeMillis()
+                            val durationText = UiFormatters.formatDurationChinese(endMs - session.startAtMillis)
+                            val isHealthy = session.state != "DEGRADED" && session.state != "FAILED"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "${UiFormatters.formatRestMode(session.mode)} · ${UiFormatters.formatGuardMode(session.guardMode)}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = IosPalette.LabelPrimary
+                                    )
+                                    Text(
+                                        text = "时长 $durationText · 开始 ${timeFmt.format(Date(session.startAtMillis))}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = IosPalette.LabelSecondary
+                                    )
+                                }
+                                CompactStatusBadge(
+                                    text = UiFormatters.formatSessionState(session.state),
+                                    icon = if (isHealthy) Icons.Default.CheckCircle else Icons.Default.Error,
+                                    color = if (isHealthy) IosPalette.Green else IosPalette.Red
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 0.5.dp, color = IosPalette.Separator)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            SummaryCounter("分析事件", events.size.toString(), IosPalette.AccentBlue)
+                            SummaryCounter("唤醒决策", decisions.size.toString(), IosPalette.IceBlue)
+                            SummaryCounter("覆盖缺口", gaps.size.toString(), if (gaps.isEmpty()) IosPalette.Green else IosPalette.Red)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (activeDisplaySession != null && events.isEmpty() && gaps.isEmpty()) {
+            item {
+                NocturneGlassCard(cornerRadiusDp = 18) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CompactStatusBadge(
+                            text = "安稳无扰",
+                            icon = Icons.Default.CheckCircle,
+                            color = IosPalette.Green
+                        )
+                        Text(
+                            text = "本次休息期间未发现需要本人紧急介入的事件，也无值守覆盖缺口。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = IosPalette.LabelSecondary
+                        )
+                    }
                 }
             }
         }
 
         if (gaps.isNotEmpty()) {
             item {
-                IosGroupedSection(header = "未覆盖与异常降级") {
+                IosGroupedSection(header = "未覆盖与异常降级 (${gaps.size})") {
                     gaps.take(5).forEachIndexed { idx, gap ->
                         if (idx > 0) IosInsetDivider()
                         IosSettingsRow(
@@ -191,7 +293,7 @@ fun BriefingScreen(
                             iconTint = IosPalette.Red,
                             title = gap.cause,
                             subtitle = timeFmt.format(Date(gap.startAtMillis)),
-                            valueText = gap.severity,
+                            valueText = UiFormatters.formatRiskLabel(gap.severity),
                             valueColor = IosPalette.Red
                         )
                     }
@@ -216,9 +318,9 @@ fun BriefingScreen(
                                 "MEDIUM" -> IosPalette.Amber
                                 else -> IosPalette.LabelTertiary
                             },
-                            title = "${ev.title} (rev ${ev.revision})",
+                            title = "${ev.title} (第${ev.revision}版)",
                             subtitle = "${ev.reason}${ev.completionDeadlineAtIso?.let { " · 截止 $it" }.orEmpty()}",
-                            valueText = ev.risk,
+                            valueText = UiFormatters.formatRiskLabel(ev.risk),
                             valueColor = when (ev.risk) {
                                 "CRITICAL", "HIGH" -> IosPalette.Red
                                 "MEDIUM" -> IosPalette.Amber
@@ -242,8 +344,8 @@ fun BriefingScreen(
                         IosSettingsRow(
                             icon = Icons.Default.Alarm,
                             iconTint = if (log.validationStatus == "VALID") IosPalette.AccentBlue else IosPalette.Amber,
-                            title = "${log.action} · rev ${log.eventRevision}",
-                            subtitle = "${log.reason} (${log.model})",
+                            title = "${UiFormatters.formatWakeAction(log.action)} · 第${log.eventRevision}版",
+                            subtitle = "${log.reason} (${log.model} · ${UiFormatters.formatValidationStatus(log.validationStatus)})",
                             valueText = timeFmt.format(Date(log.createdAtMillis))
                         )
                     }

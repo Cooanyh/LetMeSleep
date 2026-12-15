@@ -27,7 +27,13 @@ data class AppSettings(
     val attentionWindowMinutes: Int = 60,
     val rawRetentionDays: Int = 7,
     val summaryRetentionDays: Int = 30,
-    val userProfileEncryptedJson: String = ""
+    val userProfileEncryptedJson: String = "",
+    val nightWakeHour: Int = 7,
+    val nightWakeMinute: Int = 30,
+    val nightManualEnd: Boolean = false,
+    val napDurationMinutes: Int = 30,
+    val lastRestMode: String = "NIGHT",
+    val lastGuardMode: String = "SHADOW"
 )
 
 class AppSettingsRepository(private val context: Context) {
@@ -49,7 +55,13 @@ class AppSettingsRepository(private val context: Context) {
             attentionWindowMinutes = prefs[KEY_ATTENTION_WINDOW] ?: 60,
             rawRetentionDays = prefs[KEY_RAW_RETENTION_DAYS] ?: 7,
             summaryRetentionDays = prefs[KEY_SUMMARY_RETENTION_DAYS] ?: 30,
-            userProfileEncryptedJson = prefs[KEY_USER_PROFILE_ENC] ?: ""
+            userProfileEncryptedJson = prefs[KEY_USER_PROFILE_ENC] ?: "",
+            nightWakeHour = (prefs[KEY_NIGHT_WAKE_HOUR] ?: 7).coerceIn(0, 23),
+            nightWakeMinute = (prefs[KEY_NIGHT_WAKE_MINUTE] ?: 30).coerceIn(0, 59),
+            nightManualEnd = prefs[KEY_NIGHT_MANUAL_END] ?: false,
+            napDurationMinutes = (prefs[KEY_NAP_DURATION_MIN] ?: 30).coerceIn(1, 360),
+            lastRestMode = prefs[KEY_LAST_REST_MODE] ?: "NIGHT",
+            lastGuardMode = prefs[KEY_LAST_GUARD_MODE] ?: "SHADOW"
         )
     }
 
@@ -108,6 +120,24 @@ class AppSettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateRestPreferences(
+        nightWakeHour: Int? = null,
+        nightWakeMinute: Int? = null,
+        nightManualEnd: Boolean? = null,
+        napDurationMinutes: Int? = null,
+        lastRestMode: String? = null,
+        lastGuardMode: String? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            nightWakeHour?.let { prefs[KEY_NIGHT_WAKE_HOUR] = it.coerceIn(0, 23) }
+            nightWakeMinute?.let { prefs[KEY_NIGHT_WAKE_MINUTE] = it.coerceIn(0, 59) }
+            nightManualEnd?.let { prefs[KEY_NIGHT_MANUAL_END] = it }
+            napDurationMinutes?.let { prefs[KEY_NAP_DURATION_MIN] = it.coerceIn(1, 360) }
+            lastRestMode?.let { prefs[KEY_LAST_REST_MODE] = it }
+            lastGuardMode?.let { prefs[KEY_LAST_GUARD_MODE] = it }
+        }
+    }
+
     companion object {
         private val KEY_LISTEN_WECHAT = booleanPreferencesKey("listen_wechat")
         private val KEY_LISTEN_QQ = booleanPreferencesKey("listen_qq")
@@ -125,5 +155,11 @@ class AppSettingsRepository(private val context: Context) {
         private val KEY_RAW_RETENTION_DAYS = intPreferencesKey("raw_retention_days")
         private val KEY_SUMMARY_RETENTION_DAYS = intPreferencesKey("summary_retention_days")
         private val KEY_USER_PROFILE_ENC = stringPreferencesKey("user_profile_enc_json")
+        private val KEY_NIGHT_WAKE_HOUR = intPreferencesKey("night_wake_hour")
+        private val KEY_NIGHT_WAKE_MINUTE = intPreferencesKey("night_wake_minute")
+        private val KEY_NIGHT_MANUAL_END = booleanPreferencesKey("night_manual_end")
+        private val KEY_NAP_DURATION_MIN = intPreferencesKey("nap_duration_min")
+        private val KEY_LAST_REST_MODE = stringPreferencesKey("last_rest_mode")
+        private val KEY_LAST_GUARD_MODE = stringPreferencesKey("last_guard_mode")
     }
 }

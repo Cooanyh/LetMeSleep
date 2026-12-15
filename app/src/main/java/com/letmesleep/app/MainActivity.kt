@@ -6,12 +6,25 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Rule
@@ -43,6 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,13 +70,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import com.letmesleep.app.domain.session.GuardMode
 import com.letmesleep.app.feature.diagnostics.DiagnosticsScreen
 import com.letmesleep.app.feature.home.HomeScreen
 import com.letmesleep.app.feature.inbox.InboxScreen
 import com.letmesleep.app.feature.policy.PolicyScreen
 import com.letmesleep.app.feature.report.BriefingScreen
 import com.letmesleep.app.feature.settings.SettingsScreen
+import com.letmesleep.app.ui.components.NocturneAmbientBackdrop
 import com.letmesleep.app.ui.theme.IosPalette
 import com.letmesleep.app.ui.theme.LetMeSleepTheme
 import dev.chrisbanes.haze.HazeState
@@ -85,26 +104,79 @@ class MainActivity : ComponentActivity() {
                 var showDiagnostics by rememberSaveable { mutableStateOf(false) }
                 val hazeState = rememberHazeState()
 
+                val activeSession by app.container.database.restSessionDao()
+                    .observeActiveSession()
+                    .collectAsState(initial = null)
+                val gaps by app.container.database.coverageGapDao()
+                    .observeRecent()
+                    .collectAsState(initial = emptyList())
+
+                val (backdropAccent, backdropSecondary) = when {
+                    activeSession?.guardMode == GuardMode.REAL.name ->
+                        IosPalette.EmeraldGuard to IosPalette.AccentBlue
+                    activeSession != null ->
+                        IosPalette.IceBlue to IosPalette.AuroraIndigo
+                    selectedTab == 1 ->
+                        IosPalette.IceBlue to IosPalette.AuroraIndigo
+                    selectedTab == 2 ->
+                        IosPalette.AuroraViolet to IosPalette.AccentBlue
+                    selectedTab == 3 ->
+                        IosPalette.AuroraIndigo to IosPalette.IceBlue
+                    selectedTab == 4 ->
+                        IosPalette.AccentBlue to IosPalette.AuroraIndigo
+                    else ->
+                        IosPalette.AccentBlue to IosPalette.AuroraViolet
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(IosPalette.Black)
+                        .background(IosPalette.ObsidianBase)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .hazeSource(state = hazeState)
-                            .statusBarsPadding()
                     ) {
+                        NocturneAmbientBackdrop(
+                            accentColor = backdropAccent,
+                            secondaryColor = backdropSecondary,
+                            modifier = Modifier.fillMaxSize()
+                        )
+
                         val contentModifier = Modifier
                             .fillMaxSize()
+                            .statusBarsPadding()
                             .navigationBarsPadding()
-                            .padding(bottom = 84.dp)
+                            .padding(bottom = 86.dp)
 
-                        Crossfade(
+                        AnimatedContent(
                             targetState = selectedTab to showDiagnostics,
-                            animationSpec = tween(160),
-                            label = "main_tab_crossfade"
+                            transitionSpec = {
+                                val (_, initialDiag) = initialState
+                                val (targetTab, targetDiag) = targetState
+                                val (initialTab, _) = initialState
+                                when {
+                                    targetDiag && !initialDiag -> {
+                                        (slideInVertically(spring(0.85f, 380f)) { it / 6 } + fadeIn(tween(220)))
+                                            .togetherWith(fadeOut(tween(150)))
+                                    }
+                                    !targetDiag && initialDiag -> {
+                                        fadeIn(tween(200))
+                                            .togetherWith(slideOutVertically(tween(200)) { it / 6 } + fadeOut(tween(160)))
+                                    }
+                                    else -> {
+                                        val dir = if (targetTab >= initialTab) 1 else -1
+                                        (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { dir * it / 14 } +
+                                            fadeIn(tween(200)) +
+                                            scaleIn(initialScale = 0.985f, animationSpec = tween(220)))
+                                            .togetherWith(
+                                                slideOutHorizontally(tween(170)) { -dir * it / 18 } + fadeOut(tween(140))
+                                            )
+                                    }
+                                }
+                            },
+                            label = "main_tab_motion"
                         ) { (tab, diag) ->
                             when (tab) {
                                 0 -> if (diag) {
@@ -133,6 +205,8 @@ class MainActivity : ComponentActivity() {
                     IosHazeFloatingTabBar(
                         hazeState = hazeState,
                         selectedTab = selectedTab,
+                        isGuardActive = activeSession != null,
+                        hasCoverageGap = gaps.isNotEmpty(),
                         onSelectTab = { idx ->
                             selectedTab = idx
                             if (idx != 0) showDiagnostics = false
@@ -157,9 +231,12 @@ private data class NavTabItem(
 private fun IosHazeFloatingTabBar(
     hazeState: HazeState,
     selectedTab: Int,
+    isGuardActive: Boolean,
+    hasCoverageGap: Boolean,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptics = LocalHapticFeedback.current
     val tabs = listOf(
         NavTabItem("首页", Icons.Default.Bedtime),
         NavTabItem("消息", Icons.Default.Email),
@@ -170,22 +247,33 @@ private fun IosHazeFloatingTabBar(
 
     val shape = RoundedCornerShape(28.dp)
     val glassStyle = HazeStyle(
-        backgroundColor = Color(0xFF1C1C1E),
-        tint = HazeTint(Color(0xFF1C1C1E).copy(alpha = 0.68f)),
-        blurRadius = 24.dp,
+        backgroundColor = Color(0xFF101628),
+        tint = HazeTint(Color(0xFF101628).copy(alpha = 0.62f)),
+        blurRadius = 26.dp,
         noiseFactor = 0.04f
     )
     val topLitBorder = BorderStroke(
         width = 0.75.dp,
         brush = Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.05f))
+            listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.04f))
         )
+    )
+
+    val infinite = rememberInfiniteTransition(label = "tab_pulse")
+    val pulseAlpha by infinite.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "tab_dot_pulse"
     )
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(66.dp)
             .clip(shape)
             .hazeEffect(state = hazeState, style = glassStyle),
         shape = shape,
@@ -200,7 +288,7 @@ private fun IosHazeFloatingTabBar(
             val tabWidth = maxWidth / tabs.size
             val pillOffset by animateDpAsState(
                 targetValue = tabWidth * selectedTab,
-                animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
                 label = "nav_pill_offset"
             )
 
@@ -210,8 +298,15 @@ private fun IosHazeFloatingTabBar(
                     .width(tabWidth)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(22.dp))
-                    .background(IosPalette.AccentBlue.copy(alpha = 0.16f))
-                    .border(0.5.dp, IosPalette.AccentBlue.copy(alpha = 0.28f), RoundedCornerShape(22.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                IosPalette.AccentBlue.copy(alpha = 0.24f),
+                                IosPalette.AuroraIndigo.copy(alpha = 0.14f)
+                            )
+                        )
+                    )
+                    .border(0.75.dp, IosPalette.AccentBlue.copy(alpha = 0.36f), RoundedCornerShape(22.dp))
             )
 
             Row(
@@ -221,12 +316,12 @@ private fun IosHazeFloatingTabBar(
                 tabs.forEachIndexed { index, tab ->
                     val selected = index == selectedTab
                     val tint by animateColorAsState(
-                        targetValue = if (selected) IosPalette.AccentBlue else IosPalette.LabelSecondary,
+                        targetValue = if (selected) Color.White else IosPalette.LabelSecondary,
                         animationSpec = tween(180),
                         label = "nav_tint_$index"
                     )
                     val iconScale by animateFloatAsState(
-                        targetValue = if (selected) 1.08f else 1f,
+                        targetValue = if (selected) 1.10f else 1f,
                         animationSpec = spring(dampingRatio = 0.55f, stiffness = 480f),
                         label = "nav_scale_$index"
                     )
@@ -236,21 +331,47 @@ private fun IosHazeFloatingTabBar(
                             .weight(1f)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(22.dp))
-                            .clickable { onSelectTab(index) },
+                            .clickable {
+                                if (index != selectedTab) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onSelectTab(index)
+                            },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            tint = tint,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .graphicsLayer {
-                                    scaleX = iconScale
-                                    scaleY = iconScale
-                                }
-                        )
+                        Box {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = if (selected) IosPalette.IceBlue else tint,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    }
+                            )
+                            if (index == 0 && isGuardActive) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 5.dp, y = (-2).dp)
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(IosPalette.Green.copy(alpha = pulseAlpha))
+                                )
+                            } else if (index == 1 && hasCoverageGap) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 5.dp, y = (-2).dp)
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(IosPalette.Amber)
+                                )
+                            }
+                        }
                         Text(
                             text = tab.label,
                             style = MaterialTheme.typography.labelSmall,
