@@ -297,8 +297,8 @@ class OpenAiCompatibleAiProvider(
         risk (CRITICAL|HIGH|MEDIUM|LOW|UNKNOWN), urgency (IMMEDIATE|TIME_BOUND|CAN_WAIT|UNKNOWN),
         eventStatus (OPEN|UPDATED|RESOLVED|CANCELLED|UNKNOWN), completionDeadlineAt (ISO-8601 with offset or null),
         interventionDeadlineAt (ISO-8601 with offset or null), estimatedDurationMinutes ({min,max} or null),
-        preparationRequired (YES|NO|UNKNOWN), confidence (0..1), evidenceIds, deadlineEvidenceIds,
-        resolutionEvidenceIds, reason, uncertainty.
+        preparationRequired (YES|NO|UNKNOWN), confidence (0..1), evidenceIds (JSON array of strings), deadlineEvidenceIds (JSON array of strings),
+        resolutionEvidenceIds (JSON array of strings), reason (string), uncertainty (JSON array of strings, e.g. [] or ["..."]).
         Copy requestId, sessionId, eventId, eventRevision verbatim. Cite only provided messageId values.
     """.trimIndent()
 
