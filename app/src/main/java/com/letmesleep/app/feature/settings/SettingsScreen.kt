@@ -519,6 +519,7 @@ fun SettingsScreen(
                                 simRunning = false
                                 simOutput = "模型=${outcome.modelUsed} | 校验=${outcome.validationStatus}\n" +
                                     "需本人=${outcome.decision.requiresUser} | 风险=${outcome.decision.risk} | 紧迫=${outcome.decision.urgency}\n" +
+                                    "原因=${outcome.decision.reason}\n" +
                                     "决策=${outcome.wakeResult?.action?.name} | ${outcome.wakeResult?.explanation.orEmpty()}"
                             }
                         },

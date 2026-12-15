@@ -33,6 +33,7 @@ class OpenAiCompatibleAiProvider(
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
+        coerceInputValues = true
     }
 
     private val _status = MutableStateFlow(AiProviderStatus.NOT_CONFIGURED)
