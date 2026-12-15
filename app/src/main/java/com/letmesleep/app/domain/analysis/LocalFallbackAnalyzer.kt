@@ -1,0 +1,71 @@
+package com.letmesleep.app.domain.analysis
+
+import com.letmesleep.app.domain.policy.PolicyStrategy
+
+class LocalFallbackAnalyzer {
+
+    fun analyze(
+        request: EventAnalysisRequest,
+        fallbackReason: String
+    ): AiDecisionResponse {
+        val latest = request.messages.lastOrNull()
+        val combinedText = request.messages.joinToString(" ") { it.content }
+        val lower = combinedText.lowercase()
+
+        val isUrgentKeyword = URGENT_KEYWORDS.any { lower.contains(it) }
+        val isCancelKeyword = CANCEL_KEYWORDS.any { lower.contains(it) }
+
+        val (requiresUser, risk, urgency, status) = when {
+            request.appliedStrategy == PolicyStrategy.ALWAYS_WAKE ->
+                Quad(TriState.YES, EventRisk.HIGH, EventUrgency.IMMEDIATE, EventStatus.OPEN)
+            isUrgentKeyword ->
+                Quad(TriState.YES, EventRisk.HIGH, EventUrgency.IMMEDIATE, EventStatus.OPEN)
+            request.appliedStrategy == PolicyStrategy.HIGH_ATTENTION ->
+                Quad(TriState.UNKNOWN, EventRisk.MEDIUM, EventUrgency.UNKNOWN, EventStatus.OPEN)
+            isCancelKeyword ->
+                Quad(TriState.UNKNOWN, EventRisk.LOW, EventUrgency.UNKNOWN, EventStatus.UNKNOWN)
+            else ->
+                Quad(TriState.UNKNOWN, EventRisk.LOW, EventUrgency.CAN_WAIT, EventStatus.OPEN)
+        }
+
+        val evidenceIds = latest?.let { listOf(it.messageId) } ?: emptyList()
+
+        return AiDecisionResponse(
+            schemaVersion = "1.0",
+            requestId = request.requestId,
+            sessionId = request.sessionId,
+            eventId = request.eventId,
+            eventRevision = request.eventRevision,
+            requiresUser = requiresUser,
+            risk = risk,
+            urgency = urgency,
+            eventStatus = status,
+            completionDeadlineAt = null,
+            interventionDeadlineAt = null,
+            estimatedDurationMinutes = null,
+            preparationRequired = TriState.UNKNOWN,
+            confidence = 0.35,
+            evidenceIds = evidenceIds,
+            deadlineEvidenceIds = emptyList(),
+            resolutionEvidenceIds = emptyList(),
+            reason = "本地兜底分析（$fallbackReason）",
+            uncertainty = listOf("AI不可用或校验未通过，已使用本地保守规则")
+        )
+    }
+
+    private data class Quad(
+        val requiresUser: TriState,
+        val risk: EventRisk,
+        val urgency: EventUrgency,
+        val status: EventStatus
+    )
+
+    companion object {
+        private val URGENT_KEYWORDS = listOf(
+            "紧急", "救命", "立刻", "马上", "出事", "医院", "着火", "报警", "验证码", "急事", "电话", "告警", "urgent", "emergency"
+        )
+        private val CANCEL_KEYWORDS = listOf(
+            "取消了", "不用了", "已解决", "搞定了", "没事了"
+        )
+    }
+}

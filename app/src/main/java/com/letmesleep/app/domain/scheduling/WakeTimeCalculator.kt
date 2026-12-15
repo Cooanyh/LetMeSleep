@@ -1,0 +1,144 @@
+package com.letmesleep.app.domain.scheduling
+
+import com.letmesleep.app.domain.analysis.EventRisk
+import com.letmesleep.app.domain.analysis.EventUrgency
+import com.letmesleep.app.domain.analysis.TriState
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
+
+data class WakeCalculationConfig(
+    val preparationMinutes: Int,
+    val safetyBufferMinutes: Int,
+    val attentionWindowMinutes: Int = 60,
+    val defaultUnknownDurationMinutes: Int = 30
+)
+
+enum class WakeAction {
+    WAKE_IMMEDIATE,
+    SCHEDULE_WAKE,
+    DEFER_TO_SESSION_END,
+    IGNORE_TO_SUMMARY
+}
+
+data class WakeCalculationInput(
+    val requiresUser: TriState,
+    val risk: EventRisk,
+    val urgency: EventUrgency,
+    val completionDeadlineAt: OffsetDateTime?,
+    val interventionDeadlineAt: OffsetDateTime?,
+    val estimatedDurationMaxMinutes: Int?,
+    val reliableNormalWakeAt: Instant?,
+    val config: WakeCalculationConfig
+)
+
+data class WakeCalculationResult(
+    val action: WakeAction,
+    val targetWakeAt: Instant?,
+    val latestSafeWakeAt: Instant?,
+    val withinAttentionWindow: Boolean,
+    val highlightInBriefing: Boolean,
+    val explanation: String
+)
+
+class WakeTimeCalculator(
+    private val clock: Clock = Clock.systemDefaultZone()
+) {
+    fun calculate(input: WakeCalculationInput): WakeCalculationResult {
+        val now = clock.instant()
+
+        if (input.requiresUser == TriState.NO && input.risk != EventRisk.CRITICAL && input.risk != EventRisk.HIGH) {
+            return WakeCalculationResult(
+                action = WakeAction.IGNORE_TO_SUMMARY,
+                targetWakeAt = null,
+                latestSafeWakeAt = null,
+                withinAttentionWindow = false,
+                highlightInBriefing = false,
+                explanation = "无需本人介入且风险较低，归入休息摘要。"
+            )
+        }
+
+        if (input.urgency == EventUrgency.IMMEDIATE || input.risk == EventRisk.CRITICAL) {
+            return WakeCalculationResult(
+                action = WakeAction.WAKE_IMMEDIATE,
+                targetWakeAt = now,
+                latestSafeWakeAt = now,
+                withinAttentionWindow = true,
+                highlightInBriefing = true,
+                explanation = "事件紧迫度为 IMMEDIATE 或风险为 CRITICAL，立即唤醒。"
+            )
+        }
+
+        val prep = Duration.ofMinutes(input.config.preparationMinutes.toLong())
+        val buffer = Duration.ofMinutes(input.config.safetyBufferMinutes.toLong())
+        val effectiveDurationMin = input.estimatedDurationMaxMinutes ?: input.config.defaultUnknownDurationMinutes
+        val duration = Duration.ofMinutes(effectiveDurationMin.toLong())
+
+        val s1: Instant? = input.completionDeadlineAt?.toInstant()?.minus(duration)?.minus(prep)?.minus(buffer)
+        val s2: Instant? = input.interventionDeadlineAt?.toInstant()?.minus(prep)?.minus(buffer)
+
+        val latestSafe: Instant? = when {
+            s1 != null && s2 != null -> if (s1.isBefore(s2)) s1 else s2
+            s1 != null -> s1
+            s2 != null -> s2
+            else -> null
+        }
+
+        if (latestSafe == null) {
+            return if (input.requiresUser == TriState.YES && input.risk == EventRisk.HIGH) {
+                WakeCalculationResult(
+                    action = WakeAction.WAKE_IMMEDIATE,
+                    targetWakeAt = now,
+                    latestSafeWakeAt = now,
+                    withinAttentionWindow = true,
+                    highlightInBriefing = true,
+                    explanation = "高风险且需要本人介入但缺少明确截止时间，保守立即提醒。"
+                )
+            } else {
+                WakeCalculationResult(
+                    action = WakeAction.IGNORE_TO_SUMMARY,
+                    targetWakeAt = null,
+                    latestSafeWakeAt = null,
+                    withinAttentionWindow = false,
+                    highlightInBriefing = input.requiresUser != TriState.NO,
+                    explanation = "无明确截止时间，不编造闹钟，归入休息摘要并在结束后突出提示。"
+                )
+            }
+        }
+
+        val withinAttention = !latestSafe.isAfter(now.plus(Duration.ofMinutes(input.config.attentionWindowMinutes.toLong())))
+
+        val normalWake = input.reliableNormalWakeAt
+        if (normalWake != null && !normalWake.isAfter(latestSafe)) {
+            return WakeCalculationResult(
+                action = WakeAction.DEFER_TO_SESSION_END,
+                targetWakeAt = normalWake,
+                latestSafeWakeAt = latestSafe,
+                withinAttentionWindow = withinAttention,
+                highlightInBriefing = true,
+                explanation = "正常起床/结束提醒 ($normalWake) 不晚于最晚安全唤醒时间 ($latestSafe)，可等待正常结束提醒并在简报突出。"
+            )
+        }
+
+        if (!latestSafe.isAfter(now)) {
+            return WakeCalculationResult(
+                action = WakeAction.WAKE_IMMEDIATE,
+                targetWakeAt = now,
+                latestSafeWakeAt = latestSafe,
+                withinAttentionWindow = true,
+                highlightInBriefing = true,
+                explanation = "计算得到的最晚安全唤醒时间 ($latestSafe) 已到达或已过，立即唤醒。"
+            )
+        }
+
+        return WakeCalculationResult(
+            action = WakeAction.SCHEDULE_WAKE,
+            targetWakeAt = latestSafe,
+            latestSafeWakeAt = latestSafe,
+            withinAttentionWindow = withinAttention,
+            highlightInBriefing = true,
+            explanation = "按截止时间扣除耗时上界(${effectiveDurationMin}m)、准备(${input.config.preparationMinutes}m)与缓冲(${input.config.safetyBufferMinutes}m)，计划于 $latestSafe 唤醒。"
+        )
+    }
+}

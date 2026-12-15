@@ -1,9 +1,11 @@
 package com.letmesleep.app
 
 import android.content.Context
+import com.letmesleep.app.data.ai.OpenAiCompatibleAiProvider
 import com.letmesleep.app.data.alarm.AlarmChannels
 import com.letmesleep.app.data.alarm.AlarmSoundPlayer
 import com.letmesleep.app.data.alarm.TestAlarmController
+import com.letmesleep.app.data.analysis.MessageAnalysisPipeline
 import com.letmesleep.app.data.db.LetMeSleepDatabase
 import com.letmesleep.app.data.diagnostics.ListenerConnectionTracker
 import com.letmesleep.app.data.diagnostics.PermissionDiagnostics
@@ -11,6 +13,9 @@ import com.letmesleep.app.data.notification.NotificationIngestor
 import com.letmesleep.app.data.notification.NotificationIngestorImpl
 import com.letmesleep.app.data.security.LocalCipher
 import com.letmesleep.app.data.settings.AppSettingsRepository
+import com.letmesleep.app.domain.analysis.EventAggregationEngine
+import com.letmesleep.app.domain.policy.PolicyResolver
+import com.letmesleep.app.domain.scheduling.WakeTimeCalculator
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -23,6 +28,25 @@ class AppContainer(context: Context) {
     val alarmSoundPlayer = AlarmSoundPlayer(appContext)
     val testAlarmController = TestAlarmController(appContext)
 
+    val policyResolver = PolicyResolver()
+    val wakeTimeCalculator = WakeTimeCalculator()
+    val aiProvider = OpenAiCompatibleAiProvider(settingsRepository, cipher)
+    val aggregationEngine = EventAggregationEngine(
+        aiProvider = aiProvider,
+        wakeTimeCalculator = wakeTimeCalculator
+    )
+
+    val messageAnalysisPipeline = MessageAnalysisPipeline(
+        notificationDao = database.notificationDao(),
+        restSessionDao = database.restSessionDao(),
+        sourcePolicyDao = database.sourcePolicyDao(),
+        eventDao = database.eventDao(),
+        settingsRepository = settingsRepository,
+        cipher = cipher,
+        policyResolver = policyResolver,
+        aggregationEngine = aggregationEngine
+    )
+
     val notificationIngestor: NotificationIngestor = NotificationIngestorImpl(
         selfPackageName = appContext.packageName,
         notificationDao = database.notificationDao(),
@@ -30,7 +54,10 @@ class AppContainer(context: Context) {
         coverageGapDao = database.coverageGapDao(),
         settingsRepository = settingsRepository,
         listenerTracker = listenerConnectionTracker,
-        cipher = cipher
+        cipher = cipher,
+        onMessagePersisted = { messageId ->
+            messageAnalysisPipeline.processNewMessage(messageId)
+        }
     )
 
     init {

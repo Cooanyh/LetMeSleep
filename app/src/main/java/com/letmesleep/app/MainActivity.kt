@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Rule
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -19,6 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.letmesleep.app.feature.diagnostics.DiagnosticsScreen
 import com.letmesleep.app.feature.inbox.InboxScreen
+import com.letmesleep.app.feature.policy.PolicyScreen
+import com.letmesleep.app.feature.settings.SettingsScreen
 import com.letmesleep.app.ui.theme.LetMeSleepTheme
 
 class MainActivity : ComponentActivity() {
@@ -43,18 +47,26 @@ class MainActivity : ComponentActivity() {
                                 icon = { Icon(Icons.Default.Email, contentDescription = "消息") },
                                 label = { Text("消息") }
                             )
+                            NavigationBarItem(
+                                selected = selectedTab == 2,
+                                onClick = { selectedTab = 2 },
+                                icon = { Icon(Icons.Default.Rule, contentDescription = "规则") },
+                                label = { Text("规则") }
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 3,
+                                onClick = { selectedTab = 3 },
+                                icon = { Icon(Icons.Default.Settings, contentDescription = "设置") },
+                                label = { Text("设置") }
+                            )
                         }
                     }
                 ) { innerPadding ->
                     when (selectedTab) {
-                        0 -> DiagnosticsScreen(
-                            container = app.container,
-                            modifier = Modifier.padding(innerPadding)
-                        )
-                        1 -> InboxScreen(
-                            container = app.container,
-                            modifier = Modifier.padding(innerPadding)
-                        )
+                        0 -> DiagnosticsScreen(app.container, Modifier.padding(innerPadding))
+                        1 -> InboxScreen(app.container, Modifier.padding(innerPadding))
+                        2 -> PolicyScreen(app.container, Modifier.padding(innerPadding))
+                        3 -> SettingsScreen(app.container, Modifier.padding(innerPadding))
                     }
                 }
             }
