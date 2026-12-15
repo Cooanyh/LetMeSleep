@@ -33,10 +33,10 @@
 
 | 样本类别 | 包名 / 解析器 | 实测捕获条数 | 内容可见性 (`visibility`) | 身份置信度 (`identityConfidence`) | 状态 |
 |---|---|---:|---|---|---|
-| **微信私聊** | `com.tencent.mm` (`wechat-v1`) | **5** | `FULL` (5) | `INFERRED` (1 个会话, 1 个发信人别名, `userConfirmed=0`) | **✅ 已实测** |
-| **微信群聊** | `com.tencent.mm` (`wechat-v1`) | 0 | — | — | **待实测**（需向本机发送微信群聊测试消息） |
-| **QQ 私聊** | `com.tencent.mobileqq` (`qq-v1`) | 0 | — | — | **待实测**（需向本机发送 QQ 私聊测试消息） |
-| **QQ 群聊** | `com.tencent.mobileqq` (`qq-v1`) | 0 | — | — | **待实测**（需向本机发送 QQ 群聊测试消息） |
+| **微信私聊** | `com.tencent.mm` (`wechat-v1`) | **8**（含3个会话） | `FULL` (8) | `INFERRED` (3 个会话, 3 个发信人别名, `userConfirmed=0`) | **✅ 已实测** |
+| **微信群聊** | `com.tencent.mm` (`wechat-v1`) | 0（见下方解析说明） | — | — | **⚠️ 部分发现 / 待复测**：用户发送后总数增至 8 条 / 3 会话，但单条未折叠微信群消息在系统未提供 `[N条]` 与 `EXTRA_CONVERSATION_TITLE` 时被归类为 `PRIVATE` |
+| **QQ 私聊** | `com.tencent.mobileqq` (`qq-v1`) | 0 | — | — | **待实测 / 未捕获**：用户发送后 `notification_records` 仍无 `com.tencent.mobileqq` 记录（需核查 vivo 上 QQ 系统通知开关或后台限制） |
+| **QQ 群聊** | `com.tencent.mobileqq` (`qq-v1`) | 0 | — | — | **待实测 / 未捕获**：同上，`com.tencent.mobileqq` 捕获数为 0 |
 
 - **采集缺口 (`coverage_gaps`)**：`0` 条。
 - **已验证会话记录 (`rest_sessions`)**：`NAP + SHADOW + COMPLETED` (1 次)、`NIGHT + SHADOW + ACTIVE` (1 次)。
