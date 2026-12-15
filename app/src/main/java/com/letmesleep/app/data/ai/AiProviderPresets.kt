@@ -10,7 +10,7 @@ data class AiProviderPreset(
 
 object AiProviderPresets {
     val all: List<AiProviderPreset> = listOf(
-        AiProviderPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
+        AiProviderPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-flash"),
         AiProviderPreset("qwen", "通义千问 (百炼)", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
         AiProviderPreset("siliconflow", "硅基流动 (SiliconFlow)", "https://api.siliconflow.cn/v1", "Qwen/Qwen2.5-72B-Instruct"),
         AiProviderPreset("zhipu", "智谱清言 (GLM)", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash"),
