@@ -15,7 +15,7 @@ interface NotificationParser {
 }
 
 class WeChatNotificationParser : NotificationParser {
-    override val parserVersion: String = "wechat-v1"
+    override val parserVersion: String = "wechat-v2"
 
     override fun supports(packageName: String): Boolean = packageName == "com.tencent.mm"
 
@@ -37,10 +37,11 @@ class WeChatNotificationParser : NotificationParser {
         val convTitle = snapshot.conversationTitle?.trim()?.takeIf { it.isNotEmpty() }
         val cleanedTitle = stripUnreadPrefix(rawTitle)
 
-        // Detect group vs private
+        // Detect group vs private (supports single un-folded group message like "发信人: 内容")
         val isGroup = snapshot.isGroupConversation ||
             convTitle != null ||
-            GROUP_PREFIX_REGEX.containsMatchIn(rawTitle)
+            GROUP_PREFIX_REGEX.containsMatchIn(rawTitle) ||
+            (!isHiddenPlaceholder && hasLikelySenderPrefix(effectiveBody))
 
         val (conversationType, conversationLabel) = when {
             isGroup && convTitle != null -> ConversationType.GROUP to stripUnreadPrefix(convTitle)
@@ -266,6 +267,18 @@ private fun indexOfSenderColon(text: String): Int {
         full > 0 -> full
         else -> -1
     }
+}
+
+private fun hasLikelySenderPrefix(body: String): Boolean {
+    val colonIdx = indexOfSenderColon(body)
+    if (colonIdx !in 1..31) return false
+    val prefix = body.substring(0, colonIdx).trim()
+    val rest = body.substring(colonIdx + 1).trim()
+    if (prefix.isEmpty() || rest.isEmpty()) return false
+    val lowerPrefix = prefix.lowercase()
+    if (lowerPrefix in setOf("http", "https", "ftp", "mailto", "tel")) return false
+    if (rest.startsWith("//")) return false
+    return true
 }
 
 private fun sha256(input: String): String {

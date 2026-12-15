@@ -66,4 +66,31 @@ class EventAggregationEngineTest {
         assertEquals("FALLBACK", outcome.validationStatus)
         assertEquals(WakeAction.WAKE_IMMEDIATE, outcome.wakeResult?.action)
     }
+
+    @Test
+    fun `fallback catches indirect group mention matching user profile context`() {
+        val analyzer = LocalFallbackAnalyzer()
+        val req = EventAnalysisRequest(
+            requestId = "req-profile",
+            sessionId = "s-1",
+            eventId = "e-2",
+            eventRevision = 1,
+            currentTimeIso = "2026-12-15T23:00:00+08:00",
+            zoneId = "Asia/Shanghai",
+            restMode = RestMode.NIGHT,
+            plannedEndTimeIso = "2026-12-16T08:00:00+08:00",
+            appliedStrategy = PolicyStrategy.SMART,
+            conversationLabel = "社团群",
+            messages = listOf(ContextMessageSnippet("m-2", "副社长", "明早需要A组和社长到南校区签字", "2026-12-15T22:59:00+08:00")),
+            userProfile = UserProfileContext(
+                aliases = "小A",
+                groups = "A组",
+                roles = "社长",
+                locations = "南校区"
+            )
+        )
+        val result = analyzer.analyze(req, "offline")
+        assertEquals(TriState.YES, result.requiresUser)
+        assertEquals(EventRisk.HIGH, result.risk)
+    }
 }

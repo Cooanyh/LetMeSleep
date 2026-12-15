@@ -66,6 +66,24 @@ data class AiDecisionResponse(
     val uncertainty: List<String>
 )
 
+@Serializable
+data class UserProfileContext(
+    val aliases: String = "",
+    val groups: String = "",
+    val roles: String = "",
+    val locations: String = "",
+    val extraContext: String = ""
+) {
+    fun isEmpty(): Boolean =
+        aliases.isBlank() && groups.isBlank() && roles.isBlank() && locations.isBlank() && extraContext.isBlank()
+
+    fun keywords(): List<String> = listOf(aliases, groups, roles, locations)
+        .flatMap { it.split('、', ',', '，', ';', '；', '\n', ' ') }
+        .map { it.trim() }
+        .filter { it.length >= 2 }
+        .distinct()
+}
+
 data class ContextMessageSnippet(
     val messageId: String,
     val senderLabel: String,
@@ -84,7 +102,8 @@ data class EventAnalysisRequest(
     val plannedEndTimeIso: String?,
     val appliedStrategy: PolicyStrategy,
     val conversationLabel: String,
-    val messages: List<ContextMessageSnippet>
+    val messages: List<ContextMessageSnippet>,
+    val userProfile: UserProfileContext = UserProfileContext()
 )
 
 sealed interface AiCallResult {

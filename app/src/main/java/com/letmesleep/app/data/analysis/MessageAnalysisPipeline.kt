@@ -13,6 +13,8 @@ import com.letmesleep.app.domain.analysis.ContextMessageSnippet
 import com.letmesleep.app.domain.analysis.EventAnalysisRequest
 import com.letmesleep.app.domain.analysis.EventAggregationEngine
 import com.letmesleep.app.domain.analysis.EventRisk
+import com.letmesleep.app.domain.analysis.UserProfileContext
+import kotlinx.serialization.json.Json
 import com.letmesleep.app.domain.model.IdentityConfidence
 import com.letmesleep.app.domain.model.SourceApp
 import com.letmesleep.app.domain.policy.MessageSource
@@ -135,6 +137,12 @@ class MessageAnalysisPipeline(
             )
         }
 
+        val userProfile = settings.userProfileEncryptedJson
+            .takeIf { it.isNotBlank() }
+            ?.let { enc -> cipher.decrypt(enc) }
+            ?.let { raw -> runCatching { Json.decodeFromString<UserProfileContext>(raw) }.getOrNull() }
+            ?: UserProfileContext()
+
         val requestId = UUID.randomUUID().toString()
         val request = EventAnalysisRequest(
             requestId = requestId,
@@ -149,7 +157,8 @@ class MessageAnalysisPipeline(
             },
             appliedStrategy = resolvedPolicy.strategy,
             conversationLabel = conv.displayName,
-            messages = snippets
+            messages = snippets,
+            userProfile = userProfile
         )
 
         val wakeConfig = if (mode == RestMode.NIGHT) {

@@ -124,4 +124,46 @@ class NotificationParserTest {
         assertEquals(IdentityConfidence.UNKNOWN, parsed.senderConfidence)
         assertNull(parsed.senderKey)
     }
+
+    @Test
+    fun `wechat single unfolded group message with sender colon classifies as group`() {
+        val snapshot = NotificationSnapshot(
+            packageName = "com.tencent.mm",
+            notificationKey = "0|com.tencent.mm|104|null|1001",
+            postedAtMillis = 1_700_000_000_000L,
+            title = "社团干事群",
+            text = "副社长: 请A组和社长明天10点前确认场地",
+            subText = null,
+            bigText = null,
+            conversationTitle = null,
+            isGroupConversation = false
+        )
+
+        val parsed = registry.parse(snapshot)
+        assertEquals(SourceApp.WECHAT, parsed.sourceApp)
+        assertEquals(ConversationType.GROUP, parsed.conversationType)
+        assertEquals("社团干事群", parsed.conversationLabel)
+        assertEquals("副社长", parsed.senderLabel)
+        assertEquals("请A组和社长明天10点前确认场地", parsed.content)
+        assertEquals("wechat-v2", parsed.parserVersion)
+    }
+
+    @Test
+    fun `wechat private message with url is not misclassified as group`() {
+        val snapshot = NotificationSnapshot(
+            packageName = "com.tencent.mm",
+            notificationKey = "0|com.tencent.mm|105|null|1001",
+            postedAtMillis = 1_700_000_000_000L,
+            title = "李四",
+            text = "https://example.com/form",
+            subText = null,
+            bigText = null,
+            conversationTitle = null,
+            isGroupConversation = false
+        )
+
+        val parsed = registry.parse(snapshot)
+        assertEquals(ConversationType.PRIVATE, parsed.conversationType)
+        assertEquals("李四", parsed.senderLabel)
+    }
 }

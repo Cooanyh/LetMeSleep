@@ -26,7 +26,8 @@ data class AppSettings(
     val napBufferMinutes: Int = 10,
     val attentionWindowMinutes: Int = 60,
     val rawRetentionDays: Int = 7,
-    val summaryRetentionDays: Int = 30
+    val summaryRetentionDays: Int = 30,
+    val userProfileEncryptedJson: String = ""
 )
 
 class AppSettingsRepository(private val context: Context) {
@@ -47,7 +48,8 @@ class AppSettingsRepository(private val context: Context) {
             napBufferMinutes = prefs[KEY_NAP_BUFFER] ?: 10,
             attentionWindowMinutes = prefs[KEY_ATTENTION_WINDOW] ?: 60,
             rawRetentionDays = prefs[KEY_RAW_RETENTION_DAYS] ?: 7,
-            summaryRetentionDays = prefs[KEY_SUMMARY_RETENTION_DAYS] ?: 30
+            summaryRetentionDays = prefs[KEY_SUMMARY_RETENTION_DAYS] ?: 30,
+            userProfileEncryptedJson = prefs[KEY_USER_PROFILE_ENC] ?: ""
         )
     }
 
@@ -100,6 +102,12 @@ class AppSettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateUserProfile(encryptedJson: String) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_USER_PROFILE_ENC] = encryptedJson
+        }
+    }
+
     companion object {
         private val KEY_LISTEN_WECHAT = booleanPreferencesKey("listen_wechat")
         private val KEY_LISTEN_QQ = booleanPreferencesKey("listen_qq")
@@ -116,5 +124,6 @@ class AppSettingsRepository(private val context: Context) {
         private val KEY_ATTENTION_WINDOW = intPreferencesKey("attention_window_min")
         private val KEY_RAW_RETENTION_DAYS = intPreferencesKey("raw_retention_days")
         private val KEY_SUMMARY_RETENTION_DAYS = intPreferencesKey("summary_retention_days")
+        private val KEY_USER_PROFILE_ENC = stringPreferencesKey("user_profile_enc_json")
     }
 }
