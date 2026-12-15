@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -33,7 +34,9 @@ data class AppSettings(
     val nightManualEnd: Boolean = false,
     val napDurationMinutes: Int = 30,
     val lastRestMode: String = "NIGHT",
-    val lastGuardMode: String = "SHADOW"
+    val lastGuardMode: String = "SHADOW",
+    val lockscreenAlarmVerifiedAtMillis: Long = 0L,
+    val dndAlarmVerifiedAtMillis: Long = 0L
 )
 
 class AppSettingsRepository(private val context: Context) {
@@ -61,7 +64,9 @@ class AppSettingsRepository(private val context: Context) {
             nightManualEnd = prefs[KEY_NIGHT_MANUAL_END] ?: false,
             napDurationMinutes = (prefs[KEY_NAP_DURATION_MIN] ?: 30).coerceIn(1, 360),
             lastRestMode = prefs[KEY_LAST_REST_MODE] ?: "NIGHT",
-            lastGuardMode = prefs[KEY_LAST_GUARD_MODE] ?: "SHADOW"
+            lastGuardMode = prefs[KEY_LAST_GUARD_MODE] ?: "SHADOW",
+            lockscreenAlarmVerifiedAtMillis = prefs[KEY_LOCKSCREEN_ALARM_VERIFIED_AT] ?: 0L,
+            dndAlarmVerifiedAtMillis = prefs[KEY_DND_ALARM_VERIFIED_AT] ?: 0L
         )
     }
 
@@ -138,6 +143,14 @@ class AppSettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun markAlarmVerified(lockscreen: Boolean = false, dnd: Boolean = false) {
+        val now = System.currentTimeMillis()
+        context.dataStore.edit { prefs ->
+            if (lockscreen) prefs[KEY_LOCKSCREEN_ALARM_VERIFIED_AT] = now
+            if (dnd) prefs[KEY_DND_ALARM_VERIFIED_AT] = now
+        }
+    }
+
     companion object {
         private val KEY_LISTEN_WECHAT = booleanPreferencesKey("listen_wechat")
         private val KEY_LISTEN_QQ = booleanPreferencesKey("listen_qq")
@@ -161,5 +174,7 @@ class AppSettingsRepository(private val context: Context) {
         private val KEY_NAP_DURATION_MIN = intPreferencesKey("nap_duration_min")
         private val KEY_LAST_REST_MODE = stringPreferencesKey("last_rest_mode")
         private val KEY_LAST_GUARD_MODE = stringPreferencesKey("last_guard_mode")
+        private val KEY_LOCKSCREEN_ALARM_VERIFIED_AT = longPreferencesKey("lockscreen_alarm_verified_at")
+        private val KEY_DND_ALARM_VERIFIED_AT = longPreferencesKey("dnd_alarm_verified_at")
     }
 }

@@ -38,9 +38,10 @@ class TestAlarmController(private val context: Context) {
         val pendingIntent = buildTestPendingIntent()
         return runCatching {
             alarmManager.setAlarmClock(
-                AlarmManager.AlarmClockInfo(triggerAt, pendingIntent),
+                AlarmManager.AlarmClockInfo(triggerAt, alarmDetailsIntent(context)),
                 pendingIntent
             )
+            AlarmDispatchService.prepareIfNear(context, triggerAt)
             _state.value = TestAlarmState(
                 isScheduled = true,
                 scheduledAtMillis = triggerAt,
@@ -75,11 +76,11 @@ class TestAlarmController(private val context: Context) {
     }
 
     private fun buildTestPendingIntent(): PendingIntent {
-        val intent = Intent(context, AlarmTriggerReceiver::class.java).apply {
+        val intent = Intent(context, AlarmDispatchService::class.java).apply {
             action = AlarmTriggerReceiver.ACTION_TRIGGER_TEST_ALARM
             data = Uri.parse("letmesleep://alarm/test")
         }
-        return PendingIntent.getBroadcast(
+        return PendingIntent.getForegroundService(
             context,
             1001,
             intent,

@@ -22,9 +22,21 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
 
         when (intent.action) {
             ACTION_TRIGGER_TEST_ALARM -> {
-                val wl = acquireBriefWakeLock(context)
-                try {
-                    app.container.testAlarmController.markFired()
+                acquireBriefWakeLock(context)
+                app.container.testAlarmController.markFired()
+                val fgsResult = runCatching {
+                    AlarmRingingService.start(
+                        context = context,
+                        notificationId = 2001,
+                        planId = null,
+                        title = "测试唤醒闹钟",
+                        reason = "T0 用户主动触发的真实闹钟测试",
+                        latestSafeWakeAtMillis = null,
+                        repeatCount = 0,
+                        isTest = true
+                    )
+                }
+                if (fgsResult.isFailure) {
                     app.container.alarmSoundPlayer.startAlarmSound()
                     showAlarmNotificationAndLaunch(
                         context = context,
@@ -36,24 +48,22 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
                         repeatCount = 0,
                         isTest = true
                     )
-                } finally {
-                    runCatching { if (wl?.isHeld == true) wl.release() }
                 }
             }
             ACTION_TRIGGER_WAKE_PLAN -> {
                 val planId = intent.getStringExtra(EXTRA_PLAN_ID) ?: return
-                val wl = acquireBriefWakeLock(context)
+                acquireBriefWakeLock(context)
                 val pendingResult = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
                         verifyAndFirePlan(context, app, planId)
                     } finally {
-                        runCatching { if (wl?.isHeld == true) wl.release() }
                         pendingResult.finish()
                     }
                 }
             }
             ACTION_STOP_ALARM -> {
+                AlarmRingingService.stop(context)
                 app.container.alarmSoundPlayer.stopAlarmSound()
                 val planId = intent.getStringExtra(EXTRA_PLAN_ID)
                 if (planId != null) {
@@ -82,7 +92,7 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
         }
     }
 
-    private suspend fun verifyAndFirePlan(context: Context, app: LetMeSleepApp, planId: String) {
+    internal suspend fun verifyAndFirePlan(context: Context, app: LetMeSleepApp, planId: String) {
         val db = app.container.database
         val plan = db.wakePlanDao().getPlanById(planId) ?: return
         val session = db.restSessionDao().getById(plan.sessionId) ?: return
@@ -109,17 +119,31 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
         }
 
         db.wakePlanDao().upsertPlan(plan.copy(state = "FIRING"))
-        app.container.alarmSoundPlayer.startAlarmSound()
-        showAlarmNotificationAndLaunch(
-            context = context,
-            notificationId = 2002,
-            planId = plan.id,
-            title = plan.title,
-            reason = plan.reason,
-            latestSafeWakeAtMillis = plan.latestSafeWakeAtMillis,
-            repeatCount = plan.repeatCount,
-            isTest = false
-        )
+        val fgsResult = runCatching {
+            AlarmRingingService.start(
+                context = context,
+                notificationId = 2002,
+                planId = plan.id,
+                title = plan.title,
+                reason = plan.reason,
+                latestSafeWakeAtMillis = plan.latestSafeWakeAtMillis,
+                repeatCount = plan.repeatCount,
+                isTest = false
+            )
+        }
+        if (fgsResult.isFailure) {
+            app.container.alarmSoundPlayer.startAlarmSound()
+            showAlarmNotificationAndLaunch(
+                context = context,
+                notificationId = 2002,
+                planId = plan.id,
+                title = plan.title,
+                reason = plan.reason,
+                latestSafeWakeAtMillis = plan.latestSafeWakeAtMillis,
+                repeatCount = plan.repeatCount,
+                isTest = false
+            )
+        }
     }
 
     private fun showAlarmNotificationAndLaunch(
@@ -159,7 +183,7 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, AlarmChannels.CHANNEL_URGENT_ALARM)
+        val notification = NotificationCompat.Builder(context, AlarmChannels.getActiveUrgentChannelId(context))
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(title)
             .setContentText(reason)
@@ -182,7 +206,7 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
         return runCatching {
             val pm = context.getSystemService(PowerManager::class.java) ?: return null
             pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "letmesleep:alarm_trigger").apply {
-                acquire(10_000L)
+                acquire(15_000L)
             }
         }.getOrNull()
     }

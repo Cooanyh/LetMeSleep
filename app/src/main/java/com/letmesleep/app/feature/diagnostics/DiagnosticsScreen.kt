@@ -59,6 +59,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.letmesleep.app.AppContainer
+import com.letmesleep.app.data.alarm.AlarmChannels
+import com.letmesleep.app.data.dnd.DndResult
+import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.domain.model.AiProviderStatus
 import com.letmesleep.app.domain.model.CapabilityStatus
 import com.letmesleep.app.domain.model.ListenerConnectionState
@@ -89,6 +92,8 @@ fun DiagnosticsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val dndStatus by container.dndController.ruleStatus.collectAsState()
     val aiStatus by container.aiProvider.status.collectAsState()
+    val settings by container.settingsRepository.settings.collectAsState(initial = AppSettings())
+    var dndProbeNote by remember { mutableStateOf("") }
     var health by remember { mutableStateOf(SystemHealthSnapshot.placeholder()) }
 
     fun refreshHealthAsync() {
@@ -317,12 +322,40 @@ fun DiagnosticsScreen(
                     iconTint = if (channelOk) IosPalette.Green else IosPalette.Amber,
                     title = "闹钟通知渠道",
                     subtitle = if (bypassDndBlocked) {
-                        "${health.alarmChannelDetail}。建议点此开启「勿扰时允许打扰」，并在系统应用信息开启「锁屏显示 / 后台弹出界面」。"
+                        "${health.alarmChannelDetail}。点击右侧「一键开启」自动申请绕过勿扰。"
                     } else {
                         health.alarmChannelDetail
                     },
-                    showChevron = true,
+                    showChevron = !bypassDndBlocked,
+                    trailing = if (bypassDndBlocked) {
+                        {
+                            TextButton(onClick = {
+                                if (!dndOk) {
+                                    context.startActivity(container.permissionDiagnostics.dndPolicySettingsIntent())
+                                } else {
+                                    val (ok, msg) = AlarmChannels.requestEnableBypassDnd(context)
+                                    dndProbeNote = msg
+                                    refreshHealthAsync()
+                                    if (!ok) {
+                                        context.startActivity(container.permissionDiagnostics.alarmChannelSettingsIntent())
+                                    }
+                                }
+                            }) {
+                                Text(if (dndOk) "一键开启" else "先授勿扰", color = IosPalette.AccentBlue)
+                            }
+                        }
+                    } else null,
                     onClick = { context.startActivity(container.permissionDiagnostics.alarmChannelSettingsIntent()) }
+                )
+                IosInsetDivider()
+
+                IosSettingsRow(
+                    icon = Icons.Default.Fullscreen,
+                    iconTint = IosPalette.IceBlue,
+                    title = "锁屏显示 / 后台弹出界面",
+                    subtitle = "国产 ROM 需在系统应用权限中开启，否则锁屏时可能仅响铃不弹窗",
+                    showChevron = true,
+                    onClick = { context.startActivity(container.permissionDiagnostics.appDetailsIntent()) }
                 )
                 IosInsetDivider()
 
@@ -370,6 +403,11 @@ fun DiagnosticsScreen(
                         onClick = {
                             container.testAlarmController.cancelTestAlarm()
                             container.alarmSoundPlayer.stopAlarmSound()
+                            scope.launch {
+                                container.dndController.disableOwnRule()
+                                dndProbeNote = "已停止测试闹钟并关闭测试勿扰规则"
+                                refreshHealthAsync()
+                            }
                         },
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = IosPalette.ElevatedSurface)
@@ -377,6 +415,79 @@ fun DiagnosticsScreen(
                         Text("停止/取消")
                     }
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        enabled = dndOk,
+                        onClick = {
+                            scope.launch {
+                                when (val res = container.dndController.enableOwnRule("probe-test")) {
+                                    is DndResult.Success -> {
+                                        container.testAlarmController.scheduleTestAlarm(10)
+                                        dndProbeNote = "已开启自有勿扰并调度 10 秒闹钟，请立即锁屏测试声音与亮屏（点「停止/取消」自动退勿扰）"
+                                    }
+                                    is DndResult.Failure -> {
+                                        dndProbeNote = res.reason
+                                    }
+                                }
+                                refreshHealthAsync()
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = IosPalette.Amber),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("真实勿扰下10秒响铃测试")
+                    }
+                }
+                if (dndProbeNote.isNotEmpty()) {
+                    Text(
+                        text = dndProbeNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IosPalette.IceBlue,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                    )
+                }
+                IosInsetDivider(startPaddingDp = 16)
+                IosSettingsRow(
+                    icon = Icons.Default.CheckCircle,
+                    iconTint = if (settings.lockscreenAlarmVerifiedAtMillis > 0L) IosPalette.Green else IosPalette.LabelTertiary,
+                    title = "锁屏响铃人工核验",
+                    subtitle = if (settings.lockscreenAlarmVerifiedAtMillis > 0L) {
+                        "已确认于 ${timeFormat.format(Date(settings.lockscreenAlarmVerifiedAtMillis))}"
+                    } else {
+                        "尚未核验：请锁屏等待闹钟响铃后点击确认"
+                    },
+                    trailing = {
+                        TextButton(onClick = {
+                            scope.launch { container.settingsRepository.markAlarmVerified(lockscreen = true) }
+                        }) {
+                            Text("已听到", color = IosPalette.AccentBlue)
+                        }
+                    }
+                )
+                IosInsetDivider(startPaddingDp = 16)
+                IosSettingsRow(
+                    icon = Icons.Default.DoNotDisturbOn,
+                    iconTint = if (settings.dndAlarmVerifiedAtMillis > 0L) IosPalette.Green else IosPalette.LabelTertiary,
+                    title = "勿扰下响铃人工核验",
+                    subtitle = if (settings.dndAlarmVerifiedAtMillis > 0L) {
+                        "已确认于 ${timeFormat.format(Date(settings.dndAlarmVerifiedAtMillis))}"
+                    } else {
+                        "尚未核验：请开启勿扰测试后确认听到铃声"
+                    },
+                    trailing = {
+                        TextButton(onClick = {
+                            scope.launch { container.settingsRepository.markAlarmVerified(dnd = true) }
+                        }) {
+                            Text("已听到", color = IosPalette.AccentBlue)
+                        }
+                    }
+                )
                 IosInsetDivider(startPaddingDp = 16)
                 IosSettingsRow(
                     icon = Icons.AutoMirrored.Filled.VolumeUp,

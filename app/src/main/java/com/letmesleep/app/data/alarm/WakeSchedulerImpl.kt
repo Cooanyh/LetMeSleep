@@ -20,9 +20,10 @@ class WakeSchedulerImpl(private val context: Context) : WakeScheduler {
         val pi = buildPlanPendingIntent(plan.id, plan.alarmIdentity)
         return runCatching {
             alarmManager.setAlarmClock(
-                AlarmManager.AlarmClockInfo(plan.targetAtMillis, pi),
+                AlarmManager.AlarmClockInfo(plan.targetAtMillis, alarmDetailsIntent(context)),
                 pi
             )
+            AlarmDispatchService.prepareIfNear(context, plan.targetAtMillis)
             ScheduleResult.Success
         }.getOrElse { err ->
             ScheduleResult.Failure("调度闹钟失败: ${err.message ?: err.javaClass.simpleName}")
@@ -41,12 +42,12 @@ class WakeSchedulerImpl(private val context: Context) : WakeScheduler {
     }
 
     private fun buildPlanPendingIntent(planId: String, alarmIdentity: String): PendingIntent {
-        val intent = Intent(context, AlarmTriggerReceiver::class.java).apply {
+        val intent = Intent(context, AlarmDispatchService::class.java).apply {
             action = AlarmTriggerReceiver.ACTION_TRIGGER_WAKE_PLAN
             data = Uri.parse(alarmIdentity)
             putExtra(AlarmTriggerReceiver.EXTRA_PLAN_ID, planId)
         }
-        return PendingIntent.getBroadcast(
+        return PendingIntent.getForegroundService(
             context,
             planId.hashCode(),
             intent,

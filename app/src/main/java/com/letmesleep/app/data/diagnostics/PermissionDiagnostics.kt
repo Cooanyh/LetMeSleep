@@ -82,7 +82,7 @@ class PermissionDiagnostics(
         )
     }
 
-    private fun inspectNotificationListener(): ListenerConnectionState {
+    internal fun inspectNotificationListener(): ListenerConnectionState {
         val enabledPackages = NotificationManagerCompat.getEnabledListenerPackages(context)
         val granted = enabledPackages.contains(context.packageName)
         if (!granted) return ListenerConnectionState.NOT_GRANTED
@@ -134,12 +134,11 @@ class PermissionDiagnostics(
         return if (nm.isNotificationPolicyAccessGranted) CapabilityStatus.GRANTED else CapabilityStatus.DENIED
     }
 
-    fun requestRebindNotificationListener() {
+    fun requestRebindNotificationListener(): Boolean =
         runCatching {
             val componentName = ComponentName(context, LetMeSleepNotificationListenerService::class.java)
             android.service.notification.NotificationListenerService.requestRebind(componentName)
-        }
-    }
+        }.isSuccess
 
     fun notificationListenerSettingsIntent(): Intent =
         Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -172,7 +171,7 @@ class PermissionDiagnostics(
     fun alarmChannelSettingsIntent(): Intent =
         Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
             putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            putExtra(Settings.EXTRA_CHANNEL_ID, AlarmChannels.CHANNEL_URGENT_ALARM)
+            putExtra(Settings.EXTRA_CHANNEL_ID, AlarmChannels.getActiveUrgentChannelId(context))
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
