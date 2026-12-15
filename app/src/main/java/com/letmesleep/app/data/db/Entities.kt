@@ -1,0 +1,204 @@
+package com.letmesleep.app.data.db
+
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "rest_sessions")
+data class RestSessionEntity(
+    @PrimaryKey val id: String,
+    val mode: String, // NIGHT | NAP
+    val guardMode: String, // REAL | SHADOW
+    val startAtMillis: Long,
+    val plannedEndAtMillis: Long?,
+    val actualEndAtMillis: Long?,
+    val state: String, // IDLE | STARTING | ACTIVE | ENDING | COMPLETED | DEGRADED | FAILED | RECOVERING
+    val policySnapshotJson: String,
+    val health: String // HEALTHY | DEGRADED | UNKNOWN
+)
+
+@Entity(
+    tableName = "notification_records",
+    indices = [
+        Index(value = ["notificationKey", "postedAtMillis"]),
+        Index(value = ["packageName", "postedAtMillis"])
+    ]
+)
+data class NotificationRecordEntity(
+    @PrimaryKey val id: String,
+    val packageName: String,
+    val notificationKey: String,
+    val postedAtMillis: Long,
+    val visibility: String, // FULL | PARTIAL | MISSING
+    val parserVersion: String
+)
+
+@Entity(
+    tableName = "conversations",
+    indices = [Index(value = ["app", "conversationKey"], unique = true)]
+)
+data class ConversationEntity(
+    @PrimaryKey val id: String,
+    val app: String, // WECHAT | QQ | OTHER
+    val conversationKey: String,
+    val type: String, // GROUP | PRIVATE | UNKNOWN
+    val displayName: String,
+    val identityConfidence: String // CONFIRMED | INFERRED | UNKNOWN
+)
+
+@Entity(
+    tableName = "sender_aliases",
+    indices = [Index(value = ["conversationId", "senderKey"], unique = true)]
+)
+data class SenderAliasEntity(
+    @PrimaryKey val id: String,
+    val conversationId: String,
+    val senderKey: String,
+    val displayName: String,
+    val identityConfidence: String, // CONFIRMED | INFERRED | UNKNOWN
+    val userConfirmed: Boolean
+)
+
+@Entity(
+    tableName = "messages",
+    indices = [
+        Index(value = ["conversationId", "receivedAtMillis"]),
+        Index(value = ["fingerprint"]),
+        Index(value = ["sessionId"])
+    ]
+)
+data class MessageEntity(
+    @PrimaryKey val id: String,
+    val sessionId: String?,
+    val notificationRecordId: String,
+    val conversationId: String,
+    val senderId: String?,
+    val senderLabel: String,
+    val contentEncrypted: String,
+    val visibility: String, // FULL | PARTIAL | MISSING
+    val receivedAtMillis: Long,
+    val fingerprint: String
+)
+
+@Entity(
+    tableName = "source_policies",
+    indices = [Index(value = ["scopeType", "scopeId", "mode"], unique = true)]
+)
+data class SourcePolicyEntity(
+    @PrimaryKey val id: String,
+    val scopeType: String, // GLOBAL | APP | CONVERSATION | CONFIRMED_CONTACT | CONVERSATION_SENDER
+    val scopeId: String,
+    val mode: String, // ALL | NIGHT | NAP
+    val strategy: String, // ALWAYS_WAKE | HIGH_ATTENTION | SMART | LOW_ATTENTION | NEVER_WAKE
+    val enabled: Boolean,
+    val updatedAtMillis: Long
+)
+
+@Entity(
+    tableName = "events",
+    indices = [Index(value = ["sessionId", "status"])]
+)
+data class EventEntity(
+    @PrimaryKey val id: String,
+    val sessionId: String?,
+    val conversationId: String,
+    val title: String,
+    val status: String, // OPEN | UPDATED | RESOLVED | CANCELLED | UNKNOWN
+    val risk: String, // CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN
+    val urgency: String, // IMMEDIATE | TIME_BOUND | CAN_WAIT | UNKNOWN
+    val completionDeadlineAtIso: String?,
+    val interventionDeadlineAtIso: String?,
+    val estimatedMaxMinutes: Int?,
+    val revision: Int,
+    val requiresUser: String, // YES | NO | UNKNOWN
+    val reason: String,
+    val updatedAtMillis: Long
+)
+
+@Entity(
+    tableName = "event_evidences",
+    primaryKeys = ["eventId", "messageId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = EventEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["eventId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["messageId"])]
+)
+data class EventEvidenceEntity(
+    val eventId: String,
+    val messageId: String,
+    val relationType: String // PRIMARY | DEADLINE | RESOLUTION | CONTEXT
+)
+
+@Entity(
+    tableName = "decision_logs",
+    indices = [Index(value = ["eventId", "createdAtMillis"])]
+)
+data class DecisionLogEntity(
+    @PrimaryKey val id: String,
+    val requestId: String,
+    val sessionId: String?,
+    val eventId: String,
+    val eventRevision: Int,
+    val model: String,
+    val outcome: String, // WAKE_IMMEDIATE | SCHEDULE_WAKE | DEFER_TO_SESSION_END | IGNORE_TO_SUMMARY | FALLBACK_CONSERVATIVE | STALE_DISCARDED
+    val reason: String,
+    val validationStatus: String, // VALID | INVALID_SCHEMA | INVALID_CROSS_FIELD | FALLBACK
+    val action: String,
+    val targetWakeAtMillis: Long?,
+    val createdAtMillis: Long
+)
+
+@Entity(
+    tableName = "wake_plans",
+    indices = [
+        Index(value = ["sessionId", "state"]),
+        Index(value = ["eventId"])
+    ]
+)
+data class WakePlanEntity(
+    @PrimaryKey val id: String,
+    val sessionId: String,
+    val eventId: String?,
+    val planType: String, // EVENT_WAKE | SESSION_END
+    val revision: Int,
+    val targetAtMillis: Long,
+    val latestSafeWakeAtMillis: Long?,
+    val state: String, // PENDING | SCHEDULED | FIRING | ACKNOWLEDGED | CANCELLED | EXPIRED | FAILED
+    val alarmIdentity: String,
+    val title: String,
+    val reason: String,
+    val repeatCount: Int = 0
+)
+
+@Entity(
+    tableName = "outbox_operations",
+    indices = [Index(value = ["state", "createdAtMillis"])]
+)
+data class OutboxOperationEntity(
+    @PrimaryKey val id: String,
+    val operation: String, // SCHEDULE | CANCEL
+    val payload: String,
+    val state: String, // PENDING | DONE | FAILED
+    val attempts: Int,
+    val lastError: String?,
+    val createdAtMillis: Long
+)
+
+@Entity(
+    tableName = "coverage_gaps",
+    indices = [Index(value = ["startAtMillis"])]
+)
+data class CoverageGapEntity(
+    @PrimaryKey val id: String,
+    val sessionId: String?,
+    val startAtMillis: Long,
+    val endAtMillis: Long?,
+    val cause: String,
+    val severity: String // HIGH | MEDIUM | LOW
+)

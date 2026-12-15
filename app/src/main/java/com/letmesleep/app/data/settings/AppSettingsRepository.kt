@@ -1,0 +1,120 @@
+package com.letmesleep.app.data.settings
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "letmesleep_prefs")
+
+data class AppSettings(
+    val listenWeChat: Boolean = true,
+    val listenQq: Boolean = true,
+    val listenOther: Boolean = false,
+    val aiBaseUrl: String = "",
+    val aiModel: String = "gpt-4o-mini",
+    val aiApiKeyEncrypted: String = "",
+    val aiTimeoutSeconds: Int = 20,
+    val aiCloudConsentGranted: Boolean = false,
+    val nightPrepMinutes: Int = 15,
+    val nightBufferMinutes: Int = 15,
+    val napPrepMinutes: Int = 5,
+    val napBufferMinutes: Int = 10,
+    val attentionWindowMinutes: Int = 60,
+    val rawRetentionDays: Int = 7,
+    val summaryRetentionDays: Int = 30
+)
+
+class AppSettingsRepository(private val context: Context) {
+
+    val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        AppSettings(
+            listenWeChat = prefs[KEY_LISTEN_WECHAT] ?: true,
+            listenQq = prefs[KEY_LISTEN_QQ] ?: true,
+            listenOther = prefs[KEY_LISTEN_OTHER] ?: false,
+            aiBaseUrl = prefs[KEY_AI_BASE_URL] ?: "",
+            aiModel = prefs[KEY_AI_MODEL] ?: "gpt-4o-mini",
+            aiApiKeyEncrypted = prefs[KEY_AI_API_KEY_ENC] ?: "",
+            aiTimeoutSeconds = prefs[KEY_AI_TIMEOUT] ?: 20,
+            aiCloudConsentGranted = prefs[KEY_AI_CONSENT] ?: false,
+            nightPrepMinutes = prefs[KEY_NIGHT_PREP] ?: 15,
+            nightBufferMinutes = prefs[KEY_NIGHT_BUFFER] ?: 15,
+            napPrepMinutes = prefs[KEY_NAP_PREP] ?: 5,
+            napBufferMinutes = prefs[KEY_NAP_BUFFER] ?: 10,
+            attentionWindowMinutes = prefs[KEY_ATTENTION_WINDOW] ?: 60,
+            rawRetentionDays = prefs[KEY_RAW_RETENTION_DAYS] ?: 7,
+            summaryRetentionDays = prefs[KEY_SUMMARY_RETENTION_DAYS] ?: 30
+        )
+    }
+
+    suspend fun setSourceEnabled(wechat: Boolean? = null, qq: Boolean? = null, other: Boolean? = null) {
+        context.dataStore.edit { prefs ->
+            wechat?.let { prefs[KEY_LISTEN_WECHAT] = it }
+            qq?.let { prefs[KEY_LISTEN_QQ] = it }
+            other?.let { prefs[KEY_LISTEN_OTHER] = it }
+        }
+    }
+
+    suspend fun updateAiConfig(
+        baseUrl: String,
+        model: String,
+        apiKeyEncrypted: String?,
+        timeoutSeconds: Int,
+        consentGranted: Boolean
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_AI_BASE_URL] = baseUrl.trim()
+            prefs[KEY_AI_MODEL] = model.trim()
+            if (apiKeyEncrypted != null) {
+                prefs[KEY_AI_API_KEY_ENC] = apiKeyEncrypted
+            }
+            prefs[KEY_AI_TIMEOUT] = timeoutSeconds.coerceIn(5, 60)
+            prefs[KEY_AI_CONSENT] = consentGranted
+        }
+    }
+
+    suspend fun updateBuffers(
+        nightPrep: Int,
+        nightBuffer: Int,
+        napPrep: Int,
+        napBuffer: Int,
+        attentionWindow: Int
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_NIGHT_PREP] = nightPrep.coerceIn(0, 120)
+            prefs[KEY_NIGHT_BUFFER] = nightBuffer.coerceIn(0, 120)
+            prefs[KEY_NAP_PREP] = napPrep.coerceIn(0, 60)
+            prefs[KEY_NAP_BUFFER] = napBuffer.coerceIn(0, 60)
+            prefs[KEY_ATTENTION_WINDOW] = attentionWindow.coerceIn(10, 240)
+        }
+    }
+
+    suspend fun updateRetention(rawDays: Int, summaryDays: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_RAW_RETENTION_DAYS] = rawDays.coerceIn(1, 30)
+            prefs[KEY_SUMMARY_RETENTION_DAYS] = summaryDays.coerceIn(1, 90)
+        }
+    }
+
+    companion object {
+        private val KEY_LISTEN_WECHAT = booleanPreferencesKey("listen_wechat")
+        private val KEY_LISTEN_QQ = booleanPreferencesKey("listen_qq")
+        private val KEY_LISTEN_OTHER = booleanPreferencesKey("listen_other")
+        private val KEY_AI_BASE_URL = stringPreferencesKey("ai_base_url")
+        private val KEY_AI_MODEL = stringPreferencesKey("ai_model")
+        private val KEY_AI_API_KEY_ENC = stringPreferencesKey("ai_api_key_enc")
+        private val KEY_AI_TIMEOUT = intPreferencesKey("ai_timeout_sec")
+        private val KEY_AI_CONSENT = booleanPreferencesKey("ai_consent")
+        private val KEY_NIGHT_PREP = intPreferencesKey("night_prep_min")
+        private val KEY_NIGHT_BUFFER = intPreferencesKey("night_buffer_min")
+        private val KEY_NAP_PREP = intPreferencesKey("nap_prep_min")
+        private val KEY_NAP_BUFFER = intPreferencesKey("nap_buffer_min")
+        private val KEY_ATTENTION_WINDOW = intPreferencesKey("attention_window_min")
+        private val KEY_RAW_RETENTION_DAYS = intPreferencesKey("raw_retention_days")
+        private val KEY_SUMMARY_RETENTION_DAYS = intPreferencesKey("summary_retention_days")
+    }
+}
