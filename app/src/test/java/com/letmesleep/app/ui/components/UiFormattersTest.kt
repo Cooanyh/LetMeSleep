@@ -1,7 +1,10 @@
 package com.letmesleep.app.ui.components
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 
 class UiFormattersTest {
 
@@ -39,5 +42,36 @@ class UiFormattersTest {
         assertEquals("夜深了，安心入睡", UiFormatters.greetingForHour(2))
         assertEquals("清晨好，准备唤醒", UiFormatters.greetingForHour(7))
         assertEquals("午后小憩片刻", UiFormatters.greetingForHour(13))
+    }
+
+    @Test
+    fun parsesAndHumanizesDecisionReasonAndIsoTimestamps() {
+        val zone = ZoneOffset.ofHours(8)
+        val raw = "10号楼正在查卫生，你作为舍长需要处理 | 按截止时间扣除耗时上界(30m)，计划于 2026-12-15T22:00:00Z 唤醒。 | 策略:Default fallback -> SMART"
+        val parsed = UiFormatters.parseDecisionParts(raw, zone)
+        assertEquals("10号楼正在查卫生，你作为舍长需要处理", parsed.aiAnalysis)
+        assertTrue(parsed.wakeCalculation.contains("12-16 06:00"))
+        assertEquals("默认智能联合判断", parsed.policyTrace)
+
+        val friendlyDeadline = UiFormatters.formatIsoToFriendlyLocal("2026-12-16T07:00:00+08:00", zone)
+        assertEquals("12月16日 07:00", friendlyDeadline)
+    }
+
+    @Test
+    fun buildsFriendlyDecisionSummaries() {
+        val zone = ZoneOffset.ofHours(8)
+        val wakeAt = OffsetDateTime.parse("2026-12-16T06:15:00+08:00").toInstant().toEpochMilli()
+        assertEquals(
+            "已为你预约 06:15 的安全唤醒闹钟",
+            UiFormatters.friendlyDecisionSummary("SCHEDULE_WAKE", wakeAt, zone)
+        )
+        assertEquals(
+            "影子演练：若开启真实值守，会在 06:15 提前叫醒你",
+            UiFormatters.friendlyDecisionSummary("SHADOW_SCHEDULE_WAKE", wakeAt, zone)
+        )
+        assertEquals(
+            "无需打扰睡眠，仅为你记入本次休息简报",
+            UiFormatters.friendlyDecisionSummary("IGNORE_TO_SUMMARY", null, zone)
+        )
     }
 }

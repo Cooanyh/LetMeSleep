@@ -42,8 +42,13 @@ class DecisionValidator {
         if (response.confidence !in 0.0..1.0) {
             errors.add("confidence 超出 [0, 1] 范围")
         }
-        if (response.reason.isBlank() || response.reason.length > 400) {
-            errors.add("reason 长度非法")
+        if (response.reason.isBlank()) {
+            errors.add("reason 不能为空")
+        }
+        val normalizedResponse = if (response.reason.length > 400) {
+            response.copy(reason = response.reason.trim().take(397) + "...")
+        } else {
+            response
         }
 
         response.estimatedDurationMinutes?.let { dur ->
@@ -97,7 +102,7 @@ class DecisionValidator {
 
         return if (errors.isEmpty()) {
             DecisionValidationResult.Valid(
-                response = response,
+                response = normalizedResponse,
                 completionDeadline = completionDt,
                 interventionDeadline = interventionDt
             )

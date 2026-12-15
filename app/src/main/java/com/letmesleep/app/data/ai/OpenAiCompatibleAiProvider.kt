@@ -299,6 +299,8 @@ class OpenAiCompatibleAiProvider(
         interventionDeadlineAt (ISO-8601 with offset or null), estimatedDurationMinutes ({min,max} or null),
         preparationRequired (YES|NO|UNKNOWN), confidence (0..1), evidenceIds (JSON array of strings), deadlineEvidenceIds (JSON array of strings),
         resolutionEvidenceIds (JSON array of strings), reason (string), uncertainty (JSON array of strings, e.g. [] or ["..."]).
+        LANGUAGE & BREVITY RULE: Both "reason" and every item in "uncertainty" MUST be written in concise, natural Simplified Chinese (简体中文), NOT English.
+        Keep "reason" within 1-2 short sentences (under 180 Chinese characters), clearly explaining what happened and why the user does or does not need to be woken up.
         Copy requestId, sessionId, eventId, eventRevision verbatim. Cite only provided messageId values.
     """.trimIndent()
 
