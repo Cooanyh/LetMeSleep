@@ -21,6 +21,9 @@ interface RestSessionDao {
     @Query("SELECT * FROM rest_sessions ORDER BY startAtMillis DESC LIMIT 1")
     fun observeLatestSession(): Flow<RestSessionEntity?>
 
+    @Query("SELECT * FROM rest_sessions ORDER BY startAtMillis DESC LIMIT :limit")
+    fun observeRecentSessions(limit: Int = 10): Flow<List<RestSessionEntity>>
+
     @Query("SELECT * FROM rest_sessions WHERE id = :id")
     suspend fun getById(id: String): RestSessionEntity?
 
@@ -115,6 +118,9 @@ interface SourcePolicyDao {
 
     @Query("SELECT * FROM source_policies WHERE enabled = 1")
     suspend fun getAllEnabled(): List<SourcePolicyEntity>
+
+    @Query("UPDATE source_policies SET enabled = :enabled, updatedAtMillis = :updatedAtMillis WHERE id = :id")
+    suspend fun setEnabled(id: String, enabled: Boolean, updatedAtMillis: Long)
 
     @Query("DELETE FROM source_policies WHERE id = :id")
     suspend fun deleteById(id: String)

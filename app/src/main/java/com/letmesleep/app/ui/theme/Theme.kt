@@ -10,22 +10,32 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 object IosPalette {
-    val Black = Color(0xFF000000)
-    val GroupedSurface = Color(0xFF1C1C1E)
-    val ElevatedSurface = Color(0xFF2C2C2E)
-    val SegmentedThumb = Color(0xFF3A3A3C)
-    val Separator = Color(0xFF545458).copy(alpha = 0.55f)
+    val ObsidianBase = Color(0xFF060812)
+    val DeepNightSurface = Color(0xFF0E1324)
+    val GlassCardSurface = Color(0xFF151B2E).copy(alpha = 0.78f)
+    val GlassElevated = Color(0xFF1F2740).copy(alpha = 0.86f)
+    val AuroraIndigo = Color(0xFF5E7CE2)
+    val AuroraViolet = Color(0xFF8B5CF6)
+    val EmeraldGuard = Color(0xFF34D399)
+    val WarmAmber = Color(0xFFFBBF24)
+    val AlarmCoral = Color(0xFFFF4D5A)
 
-    val AccentBlue = Color(0xFF0A84FF)
+    val Black = ObsidianBase
+    val GroupedSurface = Color(0xFF131829).copy(alpha = 0.84f)
+    val ElevatedSurface = Color(0xFF1E253D).copy(alpha = 0.92f)
+    val SegmentedThumb = Color(0xFF283252)
+    val Separator = Color(0xFF6B7AA8).copy(alpha = 0.24f)
+
+    val AccentBlue = Color(0xFF4C8DFF)
     val IceBlue = Color(0xFF38BDF8)
 
-    val LabelPrimary = Color(0xFFFFFFFF)
-    val LabelSecondary = Color(0xFF98989F)
-    val LabelTertiary = Color(0xFF636366)
+    val LabelPrimary = Color(0xFFF4F6FF)
+    val LabelSecondary = Color(0xFFA3ACC8)
+    val LabelTertiary = Color(0xFF687394)
 
-    val Green = Color(0xFF30D158)
-    val Amber = Color(0xFFFF9F0A)
-    val Red = Color(0xFFFF453A)
+    val Green = EmeraldGuard
+    val Amber = WarmAmber
+    val Red = AlarmCoral
 
     val WeChatGreen = Color(0xFF07C160)
     val QqBlue = Color(0xFF12B7F5)
@@ -34,20 +44,20 @@ object IosPalette {
 private val IosDarkScheme = darkColorScheme(
     primary = IosPalette.AccentBlue,
     onPrimary = Color.White,
-    primaryContainer = IosPalette.ElevatedSurface,
+    primaryContainer = IosPalette.GlassElevated,
     onPrimaryContainer = IosPalette.AccentBlue,
     secondary = IosPalette.IceBlue,
     onSecondary = Color.Black,
-    secondaryContainer = IosPalette.ElevatedSurface,
+    secondaryContainer = IosPalette.GlassElevated,
     onSecondaryContainer = IosPalette.IceBlue,
-    background = IosPalette.Black,
+    background = IosPalette.ObsidianBase,
     onBackground = IosPalette.LabelPrimary,
-    surface = IosPalette.GroupedSurface,
+    surface = IosPalette.DeepNightSurface,
     onSurface = IosPalette.LabelPrimary,
-    surfaceVariant = IosPalette.ElevatedSurface,
+    surfaceVariant = IosPalette.GlassElevated,
     onSurfaceVariant = IosPalette.LabelSecondary,
     outline = IosPalette.Separator,
-    error = IosPalette.Red,
+    error = IosPalette.AlarmCoral,
     onError = Color.White,
     errorContainer = Color(0xFF3A1618),
     onErrorContainer = Color(0xFFFFB4AB)
