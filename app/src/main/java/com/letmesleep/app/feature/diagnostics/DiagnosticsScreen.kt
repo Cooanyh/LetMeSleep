@@ -42,10 +42,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +62,7 @@ import com.letmesleep.app.AppContainer
 import com.letmesleep.app.domain.model.AiProviderStatus
 import com.letmesleep.app.domain.model.CapabilityStatus
 import com.letmesleep.app.domain.model.ListenerConnectionState
+import com.letmesleep.app.domain.model.SystemHealthSnapshot
 import com.letmesleep.app.ui.components.AnimatedIntCounter
 import com.letmesleep.app.ui.components.CompactStatusBadge
 import com.letmesleep.app.ui.components.IosGroupedSection
@@ -68,6 +71,9 @@ import com.letmesleep.app.ui.components.IosSettingsRow
 import com.letmesleep.app.ui.components.NocturneGlassCard
 import com.letmesleep.app.ui.components.UiFormatters
 import com.letmesleep.app.ui.theme.IosPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -79,10 +85,23 @@ fun DiagnosticsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val dndStatus by container.dndController.ruleStatus.collectAsState()
     val aiStatus by container.aiProvider.status.collectAsState()
-    var health by remember { mutableStateOf(container.permissionDiagnostics.inspect(dndStatus, aiStatus)) }
+    var health by remember { mutableStateOf(SystemHealthSnapshot.placeholder()) }
+
+    fun refreshHealthAsync() {
+        scope.launch {
+            health = withContext(Dispatchers.IO) {
+                container.permissionDiagnostics.inspect(dndStatus, aiStatus)
+            }
+        }
+    }
+
+    LaunchedEffect(dndStatus, aiStatus) {
+        refreshHealthAsync()
+    }
     val testAlarmState by container.testAlarmController.state.collectAsState()
     val isPlayingSound by container.alarmSoundPlayer.isPlaying.collectAsState()
     val samplingActive by container.listenerConnectionTracker.samplingActive.collectAsState()
@@ -92,13 +111,13 @@ fun DiagnosticsScreen(
     val postNotificationsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
-        health = container.permissionDiagnostics.inspect(dndStatus, aiStatus)
+        refreshHealthAsync()
     }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                health = container.permissionDiagnostics.inspect(dndStatus, aiStatus)
+                refreshHealthAsync()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -144,7 +163,7 @@ fun DiagnosticsScreen(
                     }
                     Text("系统诊断", style = MaterialTheme.typography.headlineSmall, color = IosPalette.LabelPrimary)
                 }
-                IconButton(onClick = { health = container.permissionDiagnostics.inspect(dndStatus, aiStatus) }) {
+                IconButton(onClick = { refreshHealthAsync() }) {
                     Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = IosPalette.AccentBlue)
                 }
             }

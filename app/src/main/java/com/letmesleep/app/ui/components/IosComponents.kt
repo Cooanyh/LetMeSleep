@@ -958,7 +958,7 @@ fun PrecisionSleepDial(
         modifier = modifier.size(252.dp),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .let { base ->
@@ -996,178 +996,203 @@ fun PrecisionSleepDial(
                         base
                     }
                 }
-        ) {
-            val strokePx = 15.dp.toPx()
-            val outerRadius = (size.minDimension / 2f) - 20.dp.toPx()
-            val center = Offset(size.width / 2f, size.height / 2f)
+                .drawWithCache {
+                    val strokePx = 15.dp.toPx()
+                    val outerRadius = (size.minDimension / 2f) - 20.dp.toPx()
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val tickOuter = outerRadius - strokePx / 2f - 7.dp.toPx()
 
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        animatedAccent.copy(alpha = if (breathing) 0.14f else 0.08f),
-                        Color(0xFF0A0F1F).copy(alpha = 0.68f),
-                        Color.Transparent
-                    ),
-                    center = center,
-                    radius = outerRadius
-                ),
-                radius = outerRadius,
-                center = center
-            )
+                    val tickStarts = Array(tickCount) { i ->
+                        val fraction = i.toFloat() / tickCount
+                        val isMajor = i % 5 == 0
+                        val angle = fraction * 2f * PI.toFloat() - (PI.toFloat() / 2f)
+                        val tickLen = if (isMajor) 7.dp.toPx() else 3.5.dp.toPx()
+                        val startR = tickOuter - tickLen
+                        Offset(center.x + startR * cos(angle), center.y + startR * sin(angle))
+                    }
+                    val tickEnds = Array(tickCount) { i ->
+                        val fraction = i.toFloat() / tickCount
+                        val angle = fraction * 2f * PI.toFloat() - (PI.toFloat() / 2f)
+                        Offset(center.x + tickOuter * cos(angle), center.y + tickOuter * sin(angle))
+                    }
 
-            val tickOuter = outerRadius - strokePx / 2f - 7.dp.toPx()
-            for (i in 0 until tickCount) {
-                val fraction = i.toFloat() / tickCount
-                val isLit = fraction <= animatedProgress
-                val isMajor = i % 5 == 0
-                val angle = fraction * 2f * PI.toFloat() - (PI.toFloat() / 2f)
-                val tickLen = if (isMajor) 7.dp.toPx() else 3.5.dp.toPx()
-                val startR = tickOuter - tickLen
-                val cosA = cos(angle)
-                val sinA = sin(angle)
-                val tickColor = when {
-                    isLit && isMajor -> animatedAccent.copy(alpha = 0.92f)
-                    isLit -> animatedAccent.copy(alpha = 0.45f)
-                    isMajor -> IosPalette.LabelTertiary
-                    else -> IosPalette.Separator
-                }
-                drawLine(
-                    color = tickColor,
-                    start = Offset(center.x + startR * cosA, center.y + startR * sinA),
-                    end = Offset(center.x + tickOuter * cosA, center.y + tickOuter * sinA),
-                    strokeWidth = if (isMajor) 1.6.dp.toPx() else 1.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-
-            drawCircle(
-                color = Color.White.copy(alpha = 0.10f),
-                radius = outerRadius - strokePx / 2f,
-                center = center,
-                style = Stroke(width = 0.6.dp.toPx())
-            )
-
-            if (breathing) {
-                drawCircle(
-                    color = animatedAccent.copy(alpha = breathAlpha * 0.65f),
-                    radius = outerRadius + 8.dp.toPx(),
-                    center = center,
-                    style = Stroke(width = 2.dp.toPx())
-                )
-                drawCircle(
-                    color = animatedAccent.copy(alpha = breathAlpha),
-                    radius = outerRadius,
-                    center = center,
-                    style = Stroke(width = strokePx + 12.dp.toPx())
-                )
-            }
-
-            drawCircle(
-                color = Color(0xFF13192D),
-                radius = outerRadius,
-                center = center,
-                style = Stroke(width = strokePx)
-            )
-
-            val sweep = (animatedProgress * 360f).coerceAtLeast(4f)
-            val arcTopLeft = Offset(center.x - outerRadius, center.y - outerRadius)
-            val arcSize = Size(outerRadius * 2f, outerRadius * 2f)
-
-            drawArc(
-                color = animatedAccent.copy(alpha = 0.24f),
-                startAngle = -90f,
-                sweepAngle = sweep,
-                useCenter = false,
-                topLeft = arcTopLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx + 6.dp.toPx(), cap = StrokeCap.Round)
-            )
-
-            drawArc(
-                brush = Brush.sweepGradient(
-                    colors = listOf(
-                        IosPalette.VelvetIndigo,
-                        animatedAccent,
-                        IosPalette.IceBlue,
-                        IosPalette.MoonlightGold.copy(alpha = 0.85f),
-                        animatedAccent
-                    ),
-                    center = center
-                ),
-                startAngle = -90f,
-                sweepAngle = sweep,
-                useCenter = false,
-                topLeft = arcTopLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round)
-            )
-
-            if (breathing) {
-                val trackR = outerRadius + 8.dp.toPx()
-                // 22-degree fading comet tail behind orbital guardian dot
-                drawArc(
-                    brush = Brush.sweepGradient(
+                    val bgBrush = Brush.radialGradient(
+                        colors = listOf(
+                            animatedAccent.copy(alpha = if (breathing) 0.14f else 0.08f),
+                            Color(0xFF0A0F1F).copy(alpha = 0.68f),
+                            Color.Transparent
+                        ),
+                        center = center,
+                        radius = outerRadius
+                    )
+                    val arcBrush = Brush.sweepGradient(
+                        colors = listOf(
+                            IosPalette.VelvetIndigo,
+                            animatedAccent,
+                            IosPalette.IceBlue,
+                            IosPalette.MoonlightGold.copy(alpha = 0.85f),
+                            animatedAccent
+                        ),
+                        center = center
+                    )
+                    val orbBrush = Brush.sweepGradient(
                         colors = listOf(
                             Color.Transparent,
                             animatedAccent.copy(alpha = 0.55f),
                             IosPalette.MoonlightGold.copy(alpha = 0.85f)
                         ),
                         center = center
-                    ),
-                    startAngle = -90f + orbitalDeg - 22f,
-                    sweepAngle = 22f,
-                    useCenter = false,
-                    topLeft = Offset(center.x - trackR, center.y - trackR),
-                    size = Size(trackR * 2f, trackR * 2f),
-                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
-                )
-                val orbRad = Math.toRadians((-90f + orbitalDeg).toDouble())
-                val orbCenter = Offset(
-                    center.x + trackR * cos(orbRad).toFloat(),
-                    center.y + trackR * sin(orbRad).toFloat()
-                )
-                drawCircle(
-                    color = IosPalette.MoonlightGold.copy(alpha = 0.45f),
-                    radius = 5.5.dp.toPx(),
-                    center = orbCenter
-                )
-                drawCircle(
-                    color = Color.White,
-                    radius = 2.4.dp.toPx(),
-                    center = orbCenter
-                )
-            }
-
-            if (interactive) {
-                val endRad = Math.toRadians((-90f + sweep).toDouble())
-                val knobCenter = Offset(
-                    center.x + outerRadius * cos(endRad).toFloat(),
-                    center.y + outerRadius * sin(endRad).toFloat()
-                )
-                if (isDragging) {
-                    drawCircle(
-                        color = animatedAccent.copy(alpha = 0.28f),
-                        radius = 16.dp.toPx(),
-                        center = knobCenter
                     )
+
+                    val hairlineStroke = Stroke(width = 0.6.dp.toPx())
+                    val trackStroke = Stroke(width = strokePx)
+                    val glowStroke = Stroke(width = strokePx + 6.dp.toPx(), cap = StrokeCap.Round)
+                    val arcStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    val breathOuterStroke = Stroke(width = 2.dp.toPx())
+                    val breathInnerStroke = Stroke(width = strokePx + 12.dp.toPx())
+                    val orbStroke = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+
+                    val arcTopLeft = Offset(center.x - outerRadius, center.y - outerRadius)
+                    val arcSize = Size(outerRadius * 2f, outerRadius * 2f)
+                    val trackR = outerRadius + 8.dp.toPx()
+                    val orbTopLeft = Offset(center.x - trackR, center.y - trackR)
+                    val orbSize = Size(trackR * 2f, trackR * 2f)
+
+                    val majorTickWidth = 1.6.dp.toPx()
+                    val minorTickWidth = 1.dp.toPx()
+                    val litMajorColor = animatedAccent.copy(alpha = 0.92f)
+                    val litMinorColor = animatedAccent.copy(alpha = 0.45f)
+
+                    onDrawBehind {
+                        drawCircle(brush = bgBrush, radius = outerRadius, center = center)
+
+                        for (i in 0 until tickCount) {
+                            val fraction = i.toFloat() / tickCount
+                            val isLit = fraction <= animatedProgress
+                            val isMajor = i % 5 == 0
+                            val tickColor = when {
+                                isLit && isMajor -> litMajorColor
+                                isLit -> litMinorColor
+                                isMajor -> IosPalette.LabelTertiary
+                                else -> IosPalette.Separator
+                            }
+                            drawLine(
+                                color = tickColor,
+                                start = tickStarts[i],
+                                end = tickEnds[i],
+                                strokeWidth = if (isMajor) majorTickWidth else minorTickWidth,
+                                cap = StrokeCap.Round
+                            )
+                        }
+
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.10f),
+                            radius = outerRadius - strokePx / 2f,
+                            center = center,
+                            style = hairlineStroke
+                        )
+
+                        if (breathing) {
+                            drawCircle(
+                                color = animatedAccent.copy(alpha = breathAlpha * 0.65f),
+                                radius = trackR,
+                                center = center,
+                                style = breathOuterStroke
+                            )
+                            drawCircle(
+                                color = animatedAccent.copy(alpha = breathAlpha),
+                                radius = outerRadius,
+                                center = center,
+                                style = breathInnerStroke
+                            )
+                        }
+
+                        drawCircle(
+                            color = Color(0xFF13192D),
+                            radius = outerRadius,
+                            center = center,
+                            style = trackStroke
+                        )
+
+                        val sweep = (animatedProgress * 360f).coerceAtLeast(4f)
+                        drawArc(
+                            color = animatedAccent.copy(alpha = 0.24f),
+                            startAngle = -90f,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = glowStroke
+                        )
+                        drawArc(
+                            brush = arcBrush,
+                            startAngle = -90f,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = arcStroke
+                        )
+
+                        if (breathing) {
+                            drawArc(
+                                brush = orbBrush,
+                                startAngle = -90f + orbitalDeg - 22f,
+                                sweepAngle = 22f,
+                                useCenter = false,
+                                topLeft = orbTopLeft,
+                                size = orbSize,
+                                style = orbStroke
+                            )
+                            val orbRad = Math.toRadians((-90f + orbitalDeg).toDouble())
+                            val orbCenter = Offset(
+                                center.x + trackR * cos(orbRad).toFloat(),
+                                center.y + trackR * sin(orbRad).toFloat()
+                            )
+                            drawCircle(
+                                color = IosPalette.MoonlightGold.copy(alpha = 0.45f),
+                                radius = 5.5.dp.toPx(),
+                                center = orbCenter
+                            )
+                            drawCircle(
+                                color = Color.White,
+                                radius = 2.4.dp.toPx(),
+                                center = orbCenter
+                            )
+                        }
+
+                        if (interactive) {
+                            val endRad = Math.toRadians((-90f + sweep).toDouble())
+                            val knobCenter = Offset(
+                                center.x + outerRadius * cos(endRad).toFloat(),
+                                center.y + outerRadius * sin(endRad).toFloat()
+                            )
+                            if (isDragging) {
+                                drawCircle(
+                                    color = animatedAccent.copy(alpha = 0.28f),
+                                    radius = 16.dp.toPx(),
+                                    center = knobCenter
+                                )
+                            }
+                            drawCircle(
+                                color = Color.Black.copy(alpha = 0.45f),
+                                radius = 11.dp.toPx() * knobScale,
+                                center = knobCenter
+                            )
+                            drawCircle(
+                                color = Color.White,
+                                radius = 9.2.dp.toPx() * knobScale,
+                                center = knobCenter
+                            )
+                            drawCircle(
+                                color = animatedAccent,
+                                radius = 3.8.dp.toPx() * knobScale,
+                                center = knobCenter
+                            )
+                        }
+                    }
                 }
-                drawCircle(
-                    color = Color.Black.copy(alpha = 0.45f),
-                    radius = 11.dp.toPx() * knobScale,
-                    center = knobCenter
-                )
-                drawCircle(
-                    color = Color.White,
-                    radius = 9.2.dp.toPx() * knobScale,
-                    center = knobCenter
-                )
-                drawCircle(
-                    color = animatedAccent,
-                    radius = 3.8.dp.toPx() * knobScale,
-                    center = knobCenter
-                )
-            }
-        }
+        )
 
         if (cardinalLabels.size == 4) {
             val labelStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp)

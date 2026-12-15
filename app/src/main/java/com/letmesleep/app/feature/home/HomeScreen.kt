@@ -83,6 +83,7 @@ import com.letmesleep.app.AppContainer
 import com.letmesleep.app.R
 import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.domain.model.AiProviderStatus
+import com.letmesleep.app.domain.model.SystemHealthSnapshot
 import com.letmesleep.app.domain.policy.RestMode
 import com.letmesleep.app.domain.session.GuardMode
 import com.letmesleep.app.ui.components.CompactStatusBadge
@@ -97,8 +98,10 @@ import com.letmesleep.app.ui.components.NocturneStaggerItem
 import com.letmesleep.app.ui.components.PrecisionSleepDial
 import com.letmesleep.app.ui.components.UiFormatters
 import com.letmesleep.app.ui.theme.IosPalette
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -127,16 +130,22 @@ fun HomeScreen(
     val aiStatus by container.aiProvider.status.collectAsState()
     val nlsConnected by container.listenerConnectionTracker.isConnected.collectAsState()
 
-    var health by remember { mutableStateOf(container.permissionDiagnostics.inspect(dndRuleStatus, aiStatus)) }
+    var health by remember { mutableStateOf(SystemHealthSnapshot.placeholder()) }
 
     LaunchedEffect(activeSession, dndRuleStatus, aiStatus, nlsConnected) {
-        health = container.permissionDiagnostics.inspect(dndRuleStatus, aiStatus)
+        health = withContext(Dispatchers.IO) {
+            container.permissionDiagnostics.inspect(dndRuleStatus, aiStatus)
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                health = container.permissionDiagnostics.inspect(dndRuleStatus, aiStatus)
+                scope.launch {
+                    health = withContext(Dispatchers.IO) {
+                        container.permissionDiagnostics.inspect(dndRuleStatus, aiStatus)
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

@@ -10,7 +10,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -22,7 +23,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
-import com.letmesleep.app.ui.theme.IosPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 private object AppIconMemoryCache {
@@ -44,22 +46,25 @@ fun AppIconImage(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val iconBitmap = remember(packageName) {
-        if (packageName.isBlank()) {
-            null
-        } else {
-            AppIconMemoryCache.get(packageName) ?: runCatching {
-                val drawable = context.packageManager.getApplicationIcon(packageName)
-                val bmp: Bitmap = drawable.toBitmap(width = 96, height = 96)
-                bmp.asImageBitmap().also { AppIconMemoryCache.put(packageName, it) }
-            }.getOrNull()
+    val iconBitmap by produceState<ImageBitmap?>(
+        initialValue = if (packageName.isBlank()) null else AppIconMemoryCache.get(packageName),
+        key1 = packageName
+    ) {
+        if (packageName.isNotBlank() && value == null) {
+            value = withContext(Dispatchers.IO) {
+                AppIconMemoryCache.get(packageName) ?: runCatching {
+                    val drawable = context.packageManager.getApplicationIcon(packageName)
+                    val bmp: Bitmap = drawable.toBitmap(width = 96, height = 96)
+                    bmp.asImageBitmap().also { AppIconMemoryCache.put(packageName, it) }
+                }.getOrNull()
+            }
         }
     }
 
     val shape = RoundedCornerShape(percent = 22)
     if (iconBitmap != null) {
         Image(
-            bitmap = iconBitmap,
+            bitmap = iconBitmap!!,
             contentDescription = packageName,
             contentScale = ContentScale.Crop,
             modifier = modifier

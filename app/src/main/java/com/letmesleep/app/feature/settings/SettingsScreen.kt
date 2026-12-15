@@ -81,8 +81,10 @@ import com.letmesleep.app.ui.components.NocturneStepperRow
 import com.letmesleep.app.ui.components.RotatingChevron
 import com.letmesleep.app.ui.components.UiFormatters
 import com.letmesleep.app.ui.theme.IosPalette
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.time.OffsetDateTime
@@ -166,8 +168,10 @@ fun SettingsScreen(
         summaryDays = settings.summaryRetentionDays
 
         if (settings.userProfileEncryptedJson.isNotBlank()) {
-            val decrypted = container.cipher.decrypt(settings.userProfileEncryptedJson)
-            val parsed = decrypted?.let { runCatching { Json.decodeFromString<UserProfileContext>(it) }.getOrNull() }
+            val parsed = withContext(Dispatchers.IO) {
+                val decrypted = container.cipher.decrypt(settings.userProfileEncryptedJson)
+                decrypted?.let { runCatching { Json.decodeFromString<UserProfileContext>(it) }.getOrNull() }
+            }
             if (parsed != null) {
                 if (profileAliases.isEmpty()) profileAliases = parsed.aliases
                 if (profileGroups.isEmpty()) profileGroups = parsed.groups

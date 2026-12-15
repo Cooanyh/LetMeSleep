@@ -6,11 +6,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -19,12 +18,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,6 +39,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -59,8 +56,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,7 +68,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.letmesleep.app.domain.session.GuardMode
 import com.letmesleep.app.feature.diagnostics.DiagnosticsScreen
@@ -83,6 +82,9 @@ import com.letmesleep.app.feature.settings.SettingsScreen
 import com.letmesleep.app.ui.components.NocturneAmbientBackdrop
 import com.letmesleep.app.ui.theme.IosPalette
 import com.letmesleep.app.ui.theme.LetMeSleepTheme
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,7 +96,8 @@ class MainActivity : ComponentActivity() {
         val app = applicationContext as LetMeSleepApp
         setContent {
             LetMeSleepTheme(darkTheme = true) {
-                var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+                val scope = rememberCoroutineScope()
+                val pagerState = rememberPagerState(initialPage = 0, pageCount = { 5 })
                 var showDiagnostics by rememberSaveable { mutableStateOf(false) }
 
                 val activeSession by app.container.database.restSessionDao()
@@ -109,13 +112,13 @@ class MainActivity : ComponentActivity() {
                         IosPalette.EmeraldGuard to IosPalette.AccentBlue
                     activeSession != null ->
                         IosPalette.IceBlue to IosPalette.AuroraIndigo
-                    selectedTab == 1 ->
+                    pagerState.currentPage == 1 ->
                         IosPalette.IceBlue to IosPalette.AuroraIndigo
-                    selectedTab == 2 ->
+                    pagerState.currentPage == 2 ->
                         IosPalette.AuroraViolet to IosPalette.AccentBlue
-                    selectedTab == 3 ->
+                    pagerState.currentPage == 3 ->
                         IosPalette.AuroraIndigo to IosPalette.IceBlue
-                    selectedTab == 4 ->
+                    pagerState.currentPage == 4 ->
                         IosPalette.AccentBlue to IosPalette.AuroraIndigo
                     else ->
                         IosPalette.AccentBlue to IosPalette.AuroraViolet
@@ -126,80 +129,97 @@ class MainActivity : ComponentActivity() {
                         .fillMaxSize()
                         .background(IosPalette.ObsidianBase)
                 ) {
-                    Box(
+                    NocturneAmbientBackdrop(
+                        accentColor = backdropAccent,
+                        secondaryColor = backdropSecondary,
                         modifier = Modifier.fillMaxSize()
-                    ) {
-                        NocturneAmbientBackdrop(
-                            accentColor = backdropAccent,
-                            secondaryColor = backdropSecondary,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                    )
 
-                        val contentModifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                            .navigationBarsPadding()
-                            .padding(bottom = 86.dp)
+                    val contentModifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(bottom = 86.dp)
 
-                        AnimatedContent(
-                            targetState = selectedTab to showDiagnostics,
-                            transitionSpec = {
-                                val (_, initialDiag) = initialState
-                                val (targetTab, targetDiag) = targetState
-                                val (initialTab, _) = initialState
-                                when {
-                                    targetDiag && !initialDiag -> {
-                                        (slideInVertically(spring(0.85f, 380f)) { it / 6 } + fadeIn(tween(220)))
-                                            .togetherWith(fadeOut(tween(150)))
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 2,
+                        modifier = Modifier.fillMaxSize()
+                    ) { page ->
+                        val pageModifier = contentModifier.graphicsLayer {
+                            val offset = abs((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                                .coerceIn(0f, 1f)
+                            val scale = 1f - 0.03f * offset
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = 1f - 0.22f * offset
+                        }
+                        when (page) {
+                            0 -> HomeScreen(
+                                container = app.container,
+                                onOpenDiagnostics = { showDiagnostics = true },
+                                onOpenBriefing = {
+                                    scope.launch {
+                                        pagerState.animateScrollToPage(
+                                            3,
+                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f)
+                                        )
                                     }
-                                    !targetDiag && initialDiag -> {
-                                        fadeIn(tween(200))
-                                            .togetherWith(slideOutVertically(tween(200)) { it / 6 } + fadeOut(tween(160)))
+                                },
+                                onOpenSettings = {
+                                    scope.launch {
+                                        pagerState.animateScrollToPage(
+                                            4,
+                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f)
+                                        )
                                     }
-                                    else -> {
-                                        val dir = if (targetTab >= initialTab) 1 else -1
-                                        (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { dir * it / 14 } +
-                                            fadeIn(tween(200)) +
-                                            scaleIn(initialScale = 0.985f, animationSpec = tween(220)))
-                                            .togetherWith(
-                                                slideOutHorizontally(tween(170)) { -dir * it / 18 } + fadeOut(tween(140))
-                                            )
-                                    }
-                                }
-                            },
-                            label = "main_tab_motion"
-                        ) { (tab, diag) ->
-                            when (tab) {
-                                0 -> if (diag) {
-                                    DiagnosticsScreen(
-                                        container = app.container,
-                                        onBack = { showDiagnostics = false },
-                                        modifier = contentModifier
-                                    )
-                                } else {
-                                    HomeScreen(
-                                        container = app.container,
-                                        onOpenDiagnostics = { showDiagnostics = true },
-                                        onOpenBriefing = { selectedTab = 3 },
-                                        onOpenSettings = { selectedTab = 4 },
-                                        modifier = contentModifier
-                                    )
-                                }
-                                1 -> InboxScreen(app.container, contentModifier)
-                                2 -> PolicyScreen(app.container, contentModifier)
-                                3 -> BriefingScreen(app.container, contentModifier)
-                                4 -> SettingsScreen(app.container, contentModifier)
-                            }
+                                },
+                                modifier = pageModifier
+                            )
+                            1 -> InboxScreen(app.container, pageModifier)
+                            2 -> PolicyScreen(app.container, pageModifier)
+                            3 -> BriefingScreen(app.container, pageModifier)
+                            4 -> SettingsScreen(app.container, pageModifier)
                         }
                     }
 
-                    IosHazeFloatingTabBar(
-                        selectedTab = selectedTab,
+                    AnimatedVisibility(
+                        visible = showDiagnostics,
+                        enter = slideInHorizontally(spring(dampingRatio = 0.86f, stiffness = 380f)) { it } + fadeIn(tween(180)),
+                        exit = slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(160))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(IosPalette.ObsidianBase.copy(alpha = 0.96f))
+                        ) {
+                            DiagnosticsScreen(
+                                container = app.container,
+                                onBack = { showDiagnostics = false },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .statusBarsPadding()
+                                    .navigationBarsPadding()
+                                    .padding(bottom = 86.dp)
+                            )
+                        }
+                    }
+
+                    NocturneFloatingTabBar(
+                        selectedTab = pagerState.currentPage,
+                        pagerFraction = pagerState.currentPage + pagerState.currentPageOffsetFraction,
                         isGuardActive = activeSession != null,
                         hasCoverageGap = gaps.isNotEmpty(),
                         onSelectTab = { idx ->
-                            selectedTab = idx
-                            if (idx != 0) showDiagnostics = false
+                            showDiagnostics = false
+                            if (idx != pagerState.currentPage) {
+                                scope.launch {
+                                    pagerState.animateScrollToPage(
+                                        page = idx,
+                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f)
+                                    )
+                                }
+                            }
                         },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -218,14 +238,16 @@ private data class NavTabItem(
 )
 
 @Composable
-private fun IosHazeFloatingTabBar(
+private fun NocturneFloatingTabBar(
     selectedTab: Int,
+    pagerFraction: Float,
     isGuardActive: Boolean,
     hasCoverageGap: Boolean,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val tabs = listOf(
         NavTabItem("首页", Icons.Default.Bedtime),
         NavTabItem("消息", Icons.Default.Email),
@@ -263,7 +285,7 @@ private fun IosHazeFloatingTabBar(
             .fillMaxWidth()
             .height(66.dp),
         shape = shape,
-        color = Color(0xFF0E1426).copy(alpha = 0.92f),
+        color = Color(0xFF0E1426).copy(alpha = 0.94f),
         shadowElevation = 12.dp,
         border = topLitBorder
     ) {
@@ -272,28 +294,28 @@ private fun IosHazeFloatingTabBar(
                 .fillMaxSize()
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
+            val tabWidthPx = with(density) { (maxWidth / tabs.size).toPx() }
             val tabWidth = maxWidth / tabs.size
-            val pillOffset by animateDpAsState(
-                targetValue = tabWidth * selectedTab,
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-                label = "nav_pill_offset"
-            )
+            val clampedFraction = pagerFraction.coerceIn(0f, (tabs.size - 1).toFloat())
+            val dragFrac = abs(clampedFraction - clampedFraction.roundToInt())
+            val stretchScaleX = 1f + 0.20f * dragFrac
 
             Box(
                 modifier = Modifier
-                    .offset(x = pillOffset)
+                    .offset { IntOffset((tabWidthPx * clampedFraction).roundToInt(), 0) }
                     .width(tabWidth)
                     .fillMaxHeight()
+                    .graphicsLayer { scaleX = stretchScaleX }
                     .clip(RoundedCornerShape(22.dp))
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                IosPalette.AccentBlue.copy(alpha = 0.24f),
-                                IosPalette.AuroraIndigo.copy(alpha = 0.14f)
+                                IosPalette.AccentBlue.copy(alpha = 0.28f),
+                                IosPalette.AuroraIndigo.copy(alpha = 0.16f)
                             )
                         )
                     )
-                    .border(0.75.dp, IosPalette.AccentBlue.copy(alpha = 0.36f), RoundedCornerShape(22.dp))
+                    .border(0.75.dp, IosPalette.AccentBlue.copy(alpha = 0.44f), RoundedCornerShape(22.dp))
             )
 
             Row(
@@ -304,11 +326,11 @@ private fun IosHazeFloatingTabBar(
                     val selected = index == selectedTab
                     val tint by animateColorAsState(
                         targetValue = if (selected) Color.White else IosPalette.LabelSecondary,
-                        animationSpec = tween(180),
+                        animationSpec = tween(160),
                         label = "nav_tint_$index"
                     )
                     val iconScale by animateFloatAsState(
-                        targetValue = if (selected) 1.10f else 1f,
+                        targetValue = if (selected) 1.12f else 1f,
                         animationSpec = spring(dampingRatio = 0.55f, stiffness = 480f),
                         label = "nav_scale_$index"
                     )
@@ -345,8 +367,9 @@ private fun IosHazeFloatingTabBar(
                                         .align(Alignment.TopEnd)
                                         .offset(x = 5.dp, y = (-2).dp)
                                         .size(6.dp)
+                                        .graphicsLayer { alpha = pulseAlpha }
                                         .clip(CircleShape)
-                                        .background(IosPalette.Green.copy(alpha = pulseAlpha))
+                                        .background(IosPalette.Green)
                                 )
                             } else if (index == 1 && hasCoverageGap) {
                                 Box(
