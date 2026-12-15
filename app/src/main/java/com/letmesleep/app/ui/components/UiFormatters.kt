@@ -106,7 +106,7 @@ object UiFormatters {
         val label = when (core) {
             "WAKE_IMMEDIATE" -> "立即唤醒"
             "SCHEDULE_WAKE" -> "定时安全唤醒"
-            "DEFER_TO_SESSION_END" -> "延后至结束摘要"
+            "DEFER_TO_SESSION_END" -> "取消唤醒 · 转为无提醒待办"
             "IGNORE_TO_SUMMARY" -> "仅记入摘要"
             "NONE" -> "无需唤醒"
             else -> core
@@ -284,11 +284,7 @@ object UiFormatters {
                 if (isShadow) "若开启真实值守，会为你设置提前唤醒闹钟"
                 else "已为你设置安全唤醒闹钟"
             }
-            "DEFER_TO_SESSION_END" -> if (timeStr != null) {
-                "时间充裕，可等到 $timeStr 正常起床时一并提醒"
-            } else {
-                "时间充裕，可等到正常结束休息时一并提醒"
-            }
+            "DEFER_TO_SESSION_END" -> "唤醒时间晚于计划起床时间，已自动取消唤醒并转为普通无提醒待办"
             "IGNORE_TO_SUMMARY" -> "无需打扰睡眠，仅为你记入本次休息简报"
             "NONE" -> "本次未产生新的唤醒动作"
             else -> formatWakeAction(action)

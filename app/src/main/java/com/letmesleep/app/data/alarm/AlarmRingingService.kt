@@ -65,6 +65,7 @@ class AlarmRingingService : Service() {
                 }
                 ServiceCompat.startForeground(this, notificationId, notification, fgsType)
 
+                isRinging = true
                 acquireScreenWakeLock()
                 app?.container?.alarmSoundPlayer?.startAlarmSound()
                 runCatching { startActivity(fullScreenIntent) }
@@ -74,6 +75,7 @@ class AlarmRingingService : Service() {
     }
 
     override fun onDestroy() {
+        isRinging = false
         val app = applicationContext as? LetMeSleepApp
         app?.container?.alarmSoundPlayer?.stopAlarmSound()
         releaseScreenWakeLock()
@@ -81,6 +83,7 @@ class AlarmRingingService : Service() {
     }
 
     private fun stopRingingAndSelf() {
+        isRinging = false
         val app = applicationContext as? LetMeSleepApp
         app?.container?.alarmSoundPlayer?.stopAlarmSound()
         releaseScreenWakeLock()
@@ -154,6 +157,9 @@ class AlarmRingingService : Service() {
     }
 
     companion object {
+        @Volatile
+        var isRinging: Boolean = false
+            private set
         private const val ACTION_START_RINGING = "com.letmesleep.app.action.START_RINGING_SERVICE"
         private const val ACTION_STOP_RINGING = "com.letmesleep.app.action.STOP_RINGING_SERVICE"
         private const val EXTRA_NOTIFICATION_ID = "extra_notification_id"

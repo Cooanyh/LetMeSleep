@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -37,6 +38,8 @@ import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,8 +51,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +65,13 @@ import com.letmesleep.app.AppContainer
 import com.letmesleep.app.data.db.CoverageGapEntity
 import com.letmesleep.app.data.db.DecisionLogEntity
 import com.letmesleep.app.data.db.EventEntity
+import com.letmesleep.app.data.db.SourcePolicyEntity
+import com.letmesleep.app.data.feedback.WakeFeedbackType
+import com.letmesleep.app.domain.policy.PolicyModeScope
+import com.letmesleep.app.domain.policy.PolicyScopeType
+import com.letmesleep.app.domain.policy.PolicyStrategy
+import kotlinx.coroutines.launch
+import java.util.UUID
 import com.letmesleep.app.ui.components.AnimatedIntCounter
 import com.letmesleep.app.ui.components.CompactStatusBadge
 import com.letmesleep.app.ui.components.IosGroupedSection
@@ -89,10 +101,9 @@ fun BriefingScreen(
     container: AppContainer,
     modifier: Modifier = Modifier
 ) {
-    val recentSessions by container.database.restSessionDao().observeRecentSessions(10).collectAsState(initial = emptyList())
-    val allEvents by container.database.eventDao().observeRecentEvents().collectAsState(initial = emptyList())
-    val allDecisions by container.database.eventDao().observeRecentDecisions().collectAsState(initial = emptyList())
-    val allGaps by container.database.coverageGapDao().observeRecent().collectAsState(initial = emptyList())
+    val recentSessions by remember(container) {
+        container.database.restSessionDao().observeRecentSessions(20)
+    }.collectAsState(initial = emptyList())
 
     var selectedSessionId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(recentSessions) {
@@ -104,23 +115,27 @@ fun BriefingScreen(
     val activeDisplaySession = remember(recentSessions, selectedSessionId) {
         recentSessions.firstOrNull { it.id == selectedSessionId } ?: recentSessions.firstOrNull()
     }
+    val activeSessionId = activeDisplaySession?.id
 
-    val sessionMessages by (activeDisplaySession?.let {
-        container.database.notificationDao().observeMessagesForSession(it.id)
-    } ?: flowOf(emptyList())).collectAsState(initial = emptyList())
+    val sessionMessages by remember(container, activeSessionId) {
+        activeSessionId?.let { container.database.notificationDao().observeMessagesForSession(it) }
+            ?: flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
 
-    val events = remember(activeDisplaySession?.id, allEvents) {
-        val sid = activeDisplaySession?.id
-        if (sid == null) allEvents else allEvents.filter { it.sessionId == sid }
-    }
-    val decisions = remember(activeDisplaySession?.id, allDecisions) {
-        val sid = activeDisplaySession?.id
-        if (sid == null) allDecisions else allDecisions.filter { it.sessionId == sid }
-    }
-    val gaps = remember(activeDisplaySession?.id, allGaps) {
-        val sid = activeDisplaySession?.id
-        if (sid == null) allGaps else allGaps.filter { it.sessionId == sid }
-    }
+    val events by remember(container, activeSessionId) {
+        activeSessionId?.let { container.database.eventDao().observeEventsForSession(it) }
+            ?: flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+
+    val decisions by remember(container, activeSessionId) {
+        activeSessionId?.let { container.database.eventDao().observeDecisionsForSession(it) }
+            ?: flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+
+    val gaps by remember(container, activeSessionId) {
+        activeSessionId?.let { container.database.coverageGapDao().observeForSession(it) }
+            ?: flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
 
     val latestDecisionByEvent = remember(decisions) {
         decisions.groupBy { it.eventId }.mapValues { (_, list) -> list.first() }
@@ -146,6 +161,44 @@ fun BriefingScreen(
     var selectedDecision by remember { mutableStateOf<DecisionLogEntity?>(null) }
     var selectedGap by remember { mutableStateOf<CoverageGapEntity?>(null) }
     var expandDecisionLogs by remember { mutableStateOf(false) }
+
+    val scope = rememberCoroutineScope()
+    val feedbackRecords by container.feedbackRepository.records.collectAsState()
+    var feedbackBanner by remember { mutableStateOf("") }
+    var expandStats by remember { mutableStateOf(false) }
+    var statsDays by remember { mutableIntStateOf(7) }
+    var statsSummary by remember { mutableStateOf<Map<String, String>?>(null) }
+
+    LaunchedEffect(expandStats, statsDays, feedbackRecords.size, recentSessions.size) {
+        if (!expandStats) return@LaunchedEffect
+        statsSummary = withContext(Dispatchers.IO) {
+            val since = System.currentTimeMillis() - statsDays * 24L * 3600_000L
+            val sessions = container.database.restSessionDao().getSessionsSince(since)
+            val totalMillis = sessions.sumOf {
+                val end = it.actualEndAtMillis ?: System.currentTimeMillis()
+                (end - it.startAtMillis).coerceAtLeast(0L)
+            }
+            val msgCount = container.database.notificationDao().countMessagesSince(since)
+            val decs = container.database.eventDao().getDecisionsSince(since)
+            val wakeCount = decs.count { it.action == "WAKE_IMMEDIATE" || it.action == "SCHEDULE_WAKE" }
+            val fallbackCount = decs.count { it.validationStatus == "FALLBACK" || it.model.contains("fallback") }
+            val gapCount = container.database.coverageGapDao().countGapsSince(since)
+            val fbRecent = feedbackRecords.filter { it.createdAtMillis >= since }
+            val correctFb = fbRecent.count { it.feedbackType == WakeFeedbackType.CORRECT_WAKE }
+            val falseFb = fbRecent.count { it.feedbackType == WakeFeedbackType.FALSE_WAKE }
+            val missedFb = fbRecent.count { it.feedbackType == WakeFeedbackType.MISSED_WAKE }
+
+            mapOf(
+                "duration" to UiFormatters.formatDurationChinese(totalMillis),
+                "sessions" to "${sessions.size} 次",
+                "messages" to "$msgCount 条",
+                "wakes" to "$wakeCount 次",
+                "fallback" to "$fallbackCount 次",
+                "gaps" to "$gapCount 次",
+                "feedback" to "准确 $correctFb · 误唤醒 $falseFb · 漏提醒(已反馈) $missedFb"
+            )
+        }
+    }
 
     val activeEvidenceEventId = selectedEvent?.id ?: selectedDecision?.eventId
     var evidenceItems by remember { mutableStateOf<List<EvidencePreviewItem>>(emptyList()) }
@@ -291,6 +344,99 @@ fun BriefingScreen(
                 }
 
                 EvidenceSection(evidenceItems = evidenceItems)
+
+                val currentFeedback = feedbackRecords.firstOrNull { it.eventId == ev.id }?.feedbackType
+                IosGroupedSection(
+                    header = "唤醒效果反馈与规则建议",
+                    footer = feedbackBanner.ifBlank { "记录每次唤醒是否准确，可一键调整该会话后续值守灵敏度" }
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            NocturneQuickChip(
+                                label = "应该叫醒",
+                                selected = currentFeedback == WakeFeedbackType.CORRECT_WAKE,
+                                accentColor = IosPalette.Green,
+                                onClick = {
+                                    container.feedbackRepository.recordFeedback(ev.id, ev.conversationId, WakeFeedbackType.CORRECT_WAKE)
+                                    feedbackBanner = "已记录：本次唤醒准确"
+                                }
+                            )
+                            NocturneQuickChip(
+                                label = "不该叫醒",
+                                selected = currentFeedback == WakeFeedbackType.FALSE_WAKE,
+                                accentColor = IosPalette.Red,
+                                onClick = {
+                                    container.feedbackRepository.recordFeedback(ev.id, ev.conversationId, WakeFeedbackType.FALSE_WAKE)
+                                    feedbackBanner = "已记录：误唤醒。建议下方降低该会话关注度"
+                                }
+                            )
+                            NocturneQuickChip(
+                                label = "昨晚漏提醒",
+                                selected = currentFeedback == WakeFeedbackType.MISSED_WAKE,
+                                accentColor = IosPalette.Amber,
+                                onClick = {
+                                    container.feedbackRepository.recordFeedback(ev.id, ev.conversationId, WakeFeedbackType.MISSED_WAKE)
+                                    feedbackBanner = "已记录：人工反馈漏提醒。建议下方提高该会话关注度"
+                                }
+                            )
+                        }
+                        if (currentFeedback == WakeFeedbackType.FALSE_WAKE) {
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        container.database.sourcePolicyDao().upsert(
+                                            SourcePolicyEntity(
+                                                id = UUID.randomUUID().toString(),
+                                                scopeType = PolicyScopeType.CONVERSATION.name,
+                                                scopeId = ev.conversationId,
+                                                mode = PolicyModeScope.ALL.name,
+                                                strategy = PolicyStrategy.LOW_ATTENTION.name,
+                                                enabled = true,
+                                                updatedAtMillis = System.currentTimeMillis()
+                                            )
+                                        )
+                                        feedbackBanner = "已采纳建议：将该会话设为「尽量静默 (LOW_ATTENTION)」"
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = IosPalette.ElevatedSurface),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("采纳建议：将该会话设为「尽量静默」")
+                            }
+                        } else if (currentFeedback == WakeFeedbackType.MISSED_WAKE) {
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        container.database.sourcePolicyDao().upsert(
+                                            SourcePolicyEntity(
+                                                id = UUID.randomUUID().toString(),
+                                                scopeType = PolicyScopeType.CONVERSATION.name,
+                                                scopeId = ev.conversationId,
+                                                mode = PolicyModeScope.ALL.name,
+                                                strategy = PolicyStrategy.HIGH_ATTENTION.name,
+                                                enabled = true,
+                                                updatedAtMillis = System.currentTimeMillis()
+                                            )
+                                        )
+                                        feedbackBanner = "已采纳建议：将该会话设为「高关注判断 (HIGH_ATTENTION)」"
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = IosPalette.Amber),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("采纳建议：将该会话设为「高关注判断」")
+                            }
+                        }
+                    }
+                }
 
                 Text(
                     text = "最近更新于 ${timeFmt.format(Date(ev.updatedAtMillis))}",
@@ -696,6 +842,54 @@ fun BriefingScreen(
                                     onClick = { selectedDecision = log }
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            IosGroupedSection(
+                header = "值守复盘与可信度统计",
+                footer = "注：漏提醒仅统计你主动标记反馈的事项，未观测到的情况不计为零漏报。"
+            ) {
+                IosSettingsRow(
+                    icon = Icons.Default.AutoAwesome,
+                    iconTint = IosPalette.IceBlue,
+                    title = if (expandStats) "收起值守复盘统计" else "展开近 $statsDays 天值守复盘统计",
+                    subtitle = "汇总值守时长、唤醒准确率、AI 降级与监听中断",
+                    onClick = { expandStats = !expandStats },
+                    trailing = { RotatingChevron(expanded = expandStats) }
+                )
+                AnimatedVisibility(
+                    visible = expandStats,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NocturneQuickChip(
+                                label = "近 7 天",
+                                selected = statsDays == 7,
+                                onClick = { statsDays = 7 }
+                            )
+                            NocturneQuickChip(
+                                label = "近 30 天",
+                                selected = statsDays == 30,
+                                onClick = { statsDays = 30 }
+                            )
+                        }
+                        statsSummary?.let { st ->
+                            IosSettingsRow(title = "累计值守时长", valueText = "${st["duration"]} (${st["sessions"]})")
+                            IosInsetDivider(startPaddingDp = 16)
+                            IosSettingsRow(title = "捕获通知 / 主动唤醒", valueText = "${st["messages"]} / ${st["wakes"]}")
+                            IosInsetDivider(startPaddingDp = 16)
+                            IosSettingsRow(title = "反馈复盘", valueText = st["feedback"].orEmpty(), valueColor = IosPalette.IceBlue)
+                            IosInsetDivider(startPaddingDp = 16)
+                            IosSettingsRow(title = "AI 降级 / 监听中断", valueText = "${st["fallback"]} / ${st["gaps"]}")
                         }
                     }
                 }

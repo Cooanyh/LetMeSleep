@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -36,7 +37,13 @@ data class AppSettings(
     val lastRestMode: String = "NIGHT",
     val lastGuardMode: String = "SHADOW",
     val lockscreenAlarmVerifiedAtMillis: Long = 0L,
-    val dndAlarmVerifiedAtMillis: Long = 0L
+    val dndAlarmVerifiedAtMillis: Long = 0L,
+    val watchIntentText: String = "",
+    val guardSensitivityPreset: String = "BALANCED",
+    val redactSensitiveBeforeAi: Boolean = true,
+    val captureOnlyDuringRest: Boolean = false,
+    val hideContentOnLockscreen: Boolean = false,
+    val aiBlockedConversationIds: Set<String> = emptySet()
 )
 
 class AppSettingsRepository(private val context: Context) {
@@ -66,7 +73,13 @@ class AppSettingsRepository(private val context: Context) {
             lastRestMode = prefs[KEY_LAST_REST_MODE] ?: "NIGHT",
             lastGuardMode = prefs[KEY_LAST_GUARD_MODE] ?: "SHADOW",
             lockscreenAlarmVerifiedAtMillis = prefs[KEY_LOCKSCREEN_ALARM_VERIFIED_AT] ?: 0L,
-            dndAlarmVerifiedAtMillis = prefs[KEY_DND_ALARM_VERIFIED_AT] ?: 0L
+            dndAlarmVerifiedAtMillis = prefs[KEY_DND_ALARM_VERIFIED_AT] ?: 0L,
+            watchIntentText = prefs[KEY_WATCH_INTENT] ?: "",
+            guardSensitivityPreset = prefs[KEY_GUARD_SENSITIVITY] ?: "BALANCED",
+            redactSensitiveBeforeAi = prefs[KEY_REDACT_BEFORE_AI] ?: true,
+            captureOnlyDuringRest = prefs[KEY_CAPTURE_ONLY_DURING_REST] ?: false,
+            hideContentOnLockscreen = prefs[KEY_HIDE_ON_LOCKSCREEN] ?: false,
+            aiBlockedConversationIds = prefs[KEY_AI_BLOCKED_CONV_IDS] ?: emptySet()
         )
     }
 
@@ -143,6 +156,42 @@ class AppSettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateWatchIntent(text: String) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_WATCH_INTENT] = text.trim()
+        }
+    }
+
+    suspend fun updateGuardSensitivity(preset: String) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_GUARD_SENSITIVITY] = preset
+        }
+    }
+
+    suspend fun updatePrivacyControls(
+        redactBeforeAi: Boolean? = null,
+        captureOnlyDuringRest: Boolean? = null,
+        hideOnLockscreen: Boolean? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            redactBeforeAi?.let { prefs[KEY_REDACT_BEFORE_AI] = it }
+            captureOnlyDuringRest?.let { prefs[KEY_CAPTURE_ONLY_DURING_REST] = it }
+            hideOnLockscreen?.let { prefs[KEY_HIDE_ON_LOCKSCREEN] = it }
+        }
+    }
+
+    suspend fun setConversationCloudAiAllowed(conversationId: String, allowed: Boolean) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[KEY_AI_BLOCKED_CONV_IDS]?.toMutableSet() ?: mutableSetOf()
+            if (allowed) {
+                current.remove(conversationId)
+            } else {
+                current.add(conversationId)
+            }
+            prefs[KEY_AI_BLOCKED_CONV_IDS] = current
+        }
+    }
+
     suspend fun markAlarmVerified(lockscreen: Boolean = false, dnd: Boolean = false) {
         val now = System.currentTimeMillis()
         context.dataStore.edit { prefs ->
@@ -176,5 +225,11 @@ class AppSettingsRepository(private val context: Context) {
         private val KEY_LAST_GUARD_MODE = stringPreferencesKey("last_guard_mode")
         private val KEY_LOCKSCREEN_ALARM_VERIFIED_AT = longPreferencesKey("lockscreen_alarm_verified_at")
         private val KEY_DND_ALARM_VERIFIED_AT = longPreferencesKey("dnd_alarm_verified_at")
+        private val KEY_WATCH_INTENT = stringPreferencesKey("watch_intent_text")
+        private val KEY_GUARD_SENSITIVITY = stringPreferencesKey("guard_sensitivity_preset")
+        private val KEY_REDACT_BEFORE_AI = booleanPreferencesKey("redact_before_ai")
+        private val KEY_CAPTURE_ONLY_DURING_REST = booleanPreferencesKey("capture_only_during_rest")
+        private val KEY_HIDE_ON_LOCKSCREEN = booleanPreferencesKey("hide_on_lockscreen")
+        private val KEY_AI_BLOCKED_CONV_IDS = stringSetPreferencesKey("ai_blocked_conv_ids")
     }
 }

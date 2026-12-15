@@ -118,11 +118,11 @@ class WakeTimeCalculator(
         if (normalWake != null && !normalWake.isAfter(latestSafe)) {
             return WakeCalculationResult(
                 action = WakeAction.DEFER_TO_SESSION_END,
-                targetWakeAt = normalWake,
+                targetWakeAt = null,
                 latestSafeWakeAt = latestSafe,
                 withinAttentionWindow = withinAttention,
                 highlightInBriefing = true,
-                explanation = "正常起床/结束提醒 (${formatLocal(normalWake)}) 不晚于最晚安全唤醒时间 (${formatLocal(latestSafe)})，可等待正常结束提醒并在简报突出。"
+                explanation = "计算唤醒时间 (${formatLocal(latestSafe)}) 不早于计划起床时间 (${formatLocal(normalWake)})，已自动取消唤醒，转为普通无提醒待办记入简报。"
             )
         }
 
@@ -134,6 +134,17 @@ class WakeTimeCalculator(
                 withinAttentionWindow = true,
                 highlightInBriefing = true,
                 explanation = "计算得到的最晚安全唤醒时间 (${formatLocal(latestSafe)}) 已到达或已过，立即唤醒。"
+            )
+        }
+
+        if (input.risk == EventRisk.HIGH && withinAttention) {
+            return WakeCalculationResult(
+                action = WakeAction.WAKE_IMMEDIATE,
+                targetWakeAt = now,
+                latestSafeWakeAt = latestSafe,
+                withinAttentionWindow = true,
+                highlightInBriefing = true,
+                explanation = "高风险事项最晚唤醒时间 (${formatLocal(latestSafe)}) 已进入 ${input.config.attentionWindowMinutes} 分钟紧急介入窗口，提前立即唤醒。"
             )
         }
 

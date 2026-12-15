@@ -53,6 +53,8 @@ class WakeTimeCalculatorTest {
         )
 
         assertEquals(WakeAction.DEFER_TO_SESSION_END, result.action)
+        org.junit.Assert.assertNull(result.targetWakeAt)
+        org.junit.Assert.assertTrue(result.highlightInBriefing)
         assertEquals(OffsetDateTime.parse("2026-12-16T14:35:00+08:00").toInstant(), result.latestSafeWakeAt)
     }
 
@@ -119,5 +121,49 @@ class WakeTimeCalculatorTest {
         )
 
         assertEquals(WakeAction.WAKE_IMMEDIATE, result.action)
+    }
+
+    @Test
+    fun `high risk within custom attention window upgrades to WAKE_IMMEDIATE`() {
+        val now = OffsetDateTime.parse("2026-12-16T05:10:00+08:00").toInstant()
+        val calc = WakeTimeCalculator(Clock.fixed(now, ZoneOffset.ofHours(8)))
+
+        // S = 07:00 - 30 - 15 - 15 = 06:00 (50 mins away, inside 60-min window)
+        val within = calc.calculate(
+            WakeCalculationInput(
+                requiresUser = TriState.YES,
+                risk = EventRisk.HIGH,
+                urgency = EventUrgency.TIME_BOUND,
+                completionDeadlineAt = OffsetDateTime.parse("2026-12-16T07:00:00+08:00"),
+                interventionDeadlineAt = null,
+                estimatedDurationMaxMinutes = 30,
+                reliableNormalWakeAt = null,
+                config = WakeCalculationConfig(
+                    preparationMinutes = 15,
+                    safetyBufferMinutes = 15,
+                    attentionWindowMinutes = 60
+                )
+            )
+        )
+        assertEquals(WakeAction.WAKE_IMMEDIATE, within.action)
+
+        // Same scenario with 30-min attention window stays SCHEDULE_WAKE
+        val outside = calc.calculate(
+            WakeCalculationInput(
+                requiresUser = TriState.YES,
+                risk = EventRisk.HIGH,
+                urgency = EventUrgency.TIME_BOUND,
+                completionDeadlineAt = OffsetDateTime.parse("2026-12-16T07:00:00+08:00"),
+                interventionDeadlineAt = null,
+                estimatedDurationMaxMinutes = 30,
+                reliableNormalWakeAt = null,
+                config = WakeCalculationConfig(
+                    preparationMinutes = 15,
+                    safetyBufferMinutes = 15,
+                    attentionWindowMinutes = 30
+                )
+            )
+        )
+        assertEquals(WakeAction.SCHEDULE_WAKE, outside.action)
     }
 }

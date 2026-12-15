@@ -73,9 +73,7 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
                             val plan = app.container.database.wakePlanDao().getPlanById(planId)
                             if (plan != null) {
                                 app.container.database.wakePlanDao().upsertPlan(plan.copy(state = "ACKNOWLEDGED"))
-                                if (plan.planType == "SESSION_END") {
-                                    app.container.restSessionManager.endActiveSession()
-                                }
+                                app.container.restSessionManager.endActiveSession()
                             }
                         } finally {
                             pendingResult.finish()

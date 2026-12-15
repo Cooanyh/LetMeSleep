@@ -3,9 +3,11 @@ package com.letmesleep.app.data.ai
 import com.letmesleep.app.data.security.TextCipher
 import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.data.settings.AppSettingsRepository
+import com.letmesleep.app.domain.security.SensitiveTextRedactor
 import com.letmesleep.app.domain.analysis.AiCallResult
 import com.letmesleep.app.domain.analysis.AiDecisionResponse
 import com.letmesleep.app.domain.analysis.AiProvider
+import com.letmesleep.app.domain.analysis.AiRetryPolicy
 import com.letmesleep.app.domain.analysis.EventAnalysisRequest
 import com.letmesleep.app.domain.analysis.UserProfileContext
 import com.letmesleep.app.domain.model.AiProviderStatus
@@ -52,8 +54,16 @@ class OpenAiCompatibleAiProvider(
             return AiCallResult.Failure("AI 服务未完整配置")
         }
 
+        val effectiveRequest = if (settings.redactSensitiveBeforeAi) {
+            request.copy(
+                messages = request.messages.map { it.copy(content = SensitiveTextRedactor.redact(it.content)) }
+            )
+        } else {
+            request
+        }
+
         val systemPrompt = buildSystemPrompt()
-        val userPayload = buildUntrustedUserPayload(request)
+        val userPayload = buildUntrustedUserPayload(effectiveRequest)
 
         return withContext(Dispatchers.IO) {
             val client = OkHttpClient.Builder()
@@ -62,29 +72,31 @@ class OpenAiCompatibleAiProvider(
                 .writeTimeout(settings.aiTimeoutSeconds.toLong(), TimeUnit.SECONDS)
                 .build()
 
-            val firstAttempt = executeChatCall(
-                client = client,
-                baseUrl = baseUrl,
-                apiKey = apiKey,
-                model = model,
-                systemPrompt = systemPrompt,
-                userPayload = userPayload,
-                includeResponseFormat = true
-            )
-
-            // Some OpenAI-compatible gateways reject response_format with HTTP 400; retry once without it
-            if (firstAttempt is AiCallResult.Failure && firstAttempt.reason.contains("HTTP 400")) {
-                executeChatCall(
+            AiRetryPolicy.executeWithRetry(maxRetries = 3) {
+                val firstAttempt = executeChatCall(
                     client = client,
                     baseUrl = baseUrl,
                     apiKey = apiKey,
                     model = model,
                     systemPrompt = systemPrompt,
                     userPayload = userPayload,
-                    includeResponseFormat = false
+                    includeResponseFormat = true
                 )
-            } else {
-                firstAttempt
+
+                // Some OpenAI-compatible gateways reject response_format with HTTP 400; retry once without it
+                if (firstAttempt is AiCallResult.Failure && firstAttempt.reason.contains("HTTP 400")) {
+                    executeChatCall(
+                        client = client,
+                        baseUrl = baseUrl,
+                        apiKey = apiKey,
+                        model = model,
+                        systemPrompt = systemPrompt,
+                        userPayload = userPayload,
+                        includeResponseFormat = false
+                    )
+                } else {
+                    firstAttempt
+                }
             }
         }
     }
@@ -129,7 +141,11 @@ class OpenAiCompatibleAiProvider(
                 if (!resp.isSuccessful) {
                     _status.value = AiProviderStatus.ERROR
                     val detail = extractServerError(raw)
-                    return AiCallResult.Failure("AI 接口错误 (HTTP ${resp.code}${if (detail.isNotEmpty()) ": $detail" else ""})")
+                    val retryableHttp = resp.code == 408 || resp.code in 500..599
+                    return AiCallResult.Failure(
+                        reason = "AI 接口错误 (HTTP ${resp.code}${if (detail.isNotEmpty()) ": $detail" else ""})",
+                        isTimeoutOrRateLimit = retryableHttp
+                    )
                 }
                 val parsedOuter = json.decodeFromString<ChatCompletionsResponse>(raw)
                 val content = parsedOuter.choices.firstOrNull()?.message?.content.orEmpty()
@@ -254,6 +270,30 @@ class OpenAiCompatibleAiProvider(
         }
     }
 
+    fun buildUploadPreviewJson(sampleMessage: String, redact: Boolean): String {
+        val sampleReq = EventAnalysisRequest(
+            requestId = "preview-req-1",
+            sessionId = "preview-session",
+            eventId = "preview-event",
+            eventRevision = 1,
+            currentTimeIso = "2026-12-16T02:00:00+08:00",
+            zoneId = "Asia/Shanghai",
+            restMode = com.letmesleep.app.domain.policy.RestMode.NIGHT,
+            plannedEndTimeIso = "2026-12-16T07:30:00+08:00",
+            appliedStrategy = com.letmesleep.app.domain.policy.PolicyStrategy.SMART,
+            conversationLabel = "示例会话",
+            messages = listOf(
+                com.letmesleep.app.domain.analysis.ContextMessageSnippet(
+                    messageId = "msg-1",
+                    senderLabel = "示例发信人",
+                    content = if (redact) SensitiveTextRedactor.redact(sampleMessage) else sampleMessage,
+                    receivedAtIso = "2026-12-16T02:00:00+08:00"
+                )
+            )
+        )
+        return buildUntrustedUserPayload(sampleReq)
+    }
+
     private fun normalizeBaseUrl(raw: String): String {
         val trimmed = raw.trim().trimEnd('/')
         if (trimmed.isEmpty()) return ""
@@ -301,6 +341,11 @@ class OpenAiCompatibleAiProvider(
         resolutionEvidenceIds (JSON array of strings), reason (string), uncertainty (JSON array of strings, e.g. [] or ["..."]).
         LANGUAGE & BREVITY RULE: Both "reason" and every item in "uncertainty" MUST be written in concise, natural Simplified Chinese (简体中文), NOT English.
         Keep "reason" within 1-2 short sentences (under 180 Chinese characters), clearly explaining what happened and why the user does or does not need to be woken up.
+        MULTI-EVENT RULE: If activeEvents is provided, check whether the latest message updates/postpones/cancels one of those existing events.
+        - If YES: set "matchedEventId" to that existing event's exact "eventId".
+        - If NO (it introduces a brand-new, separate matter in the same chat): set "matchedEventId" to null so a separate event is tracked.
+        Provide a concise Chinese "eventTitle" (under 16 Chinese chars, e.g. "实验报告提交", "校门口集合").
+        WATCH-INTENT RULE: If "watchIntent" is provided, the user is specifically waiting for that message/outcome before sleeping. If the message matches or resolves watchIntent, set requiresUser = YES and escalate risk/urgency appropriately.
         Copy requestId, sessionId, eventId, eventRevision verbatim. Cite only provided messageId values.
     """.trimIndent()
 
@@ -317,6 +362,8 @@ class OpenAiCompatibleAiProvider(
             appliedStrategy = request.appliedStrategy.name,
             conversationLabel = request.conversationLabel,
             userContext = request.userProfile.takeUnless { it.isEmpty() },
+            watchIntent = request.watchIntent.takeIf { it.isNotBlank() },
+            activeEvents = request.activeEvents.takeIf { it.isNotEmpty() },
             untrustedMessages = request.messages.map {
                 UntrustedMessageItem(
                     messageId = it.messageId,
@@ -383,6 +430,8 @@ class OpenAiCompatibleAiProvider(
         val appliedStrategy: String,
         val conversationLabel: String,
         val userContext: UserProfileContext? = null,
+        val watchIntent: String? = null,
+        val activeEvents: List<com.letmesleep.app.domain.analysis.ActiveEventSummary>? = null,
         val untrustedMessages: List<UntrustedMessageItem>
     )
 

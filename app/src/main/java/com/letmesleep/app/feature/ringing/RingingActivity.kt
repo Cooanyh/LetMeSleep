@@ -51,8 +51,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -79,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.letmesleep.app.LetMeSleepApp
 import com.letmesleep.app.data.alarm.AlarmRingingService
+import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.ui.components.CompactStatusBadge
 import com.letmesleep.app.ui.theme.LetMeSleepTheme
 import kotlinx.coroutines.delay
@@ -103,8 +106,12 @@ class RingingActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
-        configureLockscreenTurnScreenOn()
         val app = applicationContext as LetMeSleepApp
+        if (!AlarmRingingService.isRinging && !app.container.alarmSoundPlayer.isPlaying.value) {
+            finish()
+            return
+        }
+        configureLockscreenTurnScreenOn()
         val planId = intent.getStringExtra(EXTRA_PLAN_ID)
         val title = intent.getStringExtra(EXTRA_TITLE) ?: "唤醒闹钟"
         val reason = intent.getStringExtra(EXTRA_REASON) ?: "到达计划唤醒时间"
@@ -131,6 +138,8 @@ class RingingActivity : ComponentActivity() {
 
         setContent {
             val scope = rememberCoroutineScope()
+            val appSettings by app.container.settingsRepository.settings.collectAsState(initial = AppSettings())
+            var revealLockscreenDetail by remember { mutableStateOf(false) }
             var snoozeMessage by remember { mutableStateOf("") }
             var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -254,16 +263,22 @@ class RingingActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                val hideContent = !isTest && appSettings.hideContentOnLockscreen && !revealLockscreenDetail
                                 Text(
                                     text = "唤醒原因",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = SubtleMist
                                 )
                                 Text(
-                                    text = reason,
+                                    text = if (hideContent) "已开启锁屏隐私保护，隐藏消息全文" else reason,
                                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
                                     color = Color.White.copy(alpha = 0.92f)
                                 )
+                                if (hideContent) {
+                                    TextButton(onClick = { revealLockscreenDetail = true }) {
+                                        Text("查看详情", color = SoftAmber)
+                                    }
+                                }
                                 if (latestSafeMillis > 0L) {
                                     HorizontalDivider(
                                         thickness = 0.5.dp,
@@ -320,9 +335,7 @@ class RingingActivity : ComponentActivity() {
                                             val plan = app.container.database.wakePlanDao().getPlanById(planId)
                                             if (plan != null) {
                                                 app.container.database.wakePlanDao().upsertPlan(plan.copy(state = "ACKNOWLEDGED"))
-                                                if (plan.planType == "SESSION_END") {
-                                                    app.container.restSessionManager.endActiveSession()
-                                                }
+                                                app.container.restSessionManager.endActiveSession()
                                             }
                                         }
                                         stopAndDismiss()

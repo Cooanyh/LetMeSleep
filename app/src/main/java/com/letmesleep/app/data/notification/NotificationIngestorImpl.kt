@@ -91,6 +91,9 @@ class NotificationIngestorImpl(
         if (isDuplicate) return
 
         val activeSession = restSessionDao.getActiveSession()
+        if (currentSettings.value.captureOnlyDuringRest && activeSession == null) {
+            return
+        }
 
         val recordId = UUID.randomUUID().toString()
         notificationDao.insertRecord(
@@ -158,6 +161,9 @@ class NotificationIngestorImpl(
 
     override suspend fun recordListenerGap(cause: String, severity: String) {
         val activeSession = restSessionDao.getActiveSession()
+        if (currentSettings.value.captureOnlyDuringRest && activeSession == null) {
+            return
+        }
         coverageGapDao.insert(
             CoverageGapEntity(
                 id = UUID.randomUUID().toString(),

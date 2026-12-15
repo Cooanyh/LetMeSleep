@@ -23,6 +23,7 @@ class UiFormattersTest {
         assertEquals("定时安全唤醒", UiFormatters.formatWakeAction("SCHEDULE_WAKE"))
         assertEquals("影子模拟 · 定时安全唤醒", UiFormatters.formatWakeAction("SHADOW_SCHEDULE_WAKE"))
         assertEquals("影子模拟 · 立即唤醒", UiFormatters.formatWakeAction("SHADOW_WAKE_IMMEDIATE"))
+        assertEquals("取消唤醒 · 转为无提醒待办", UiFormatters.formatWakeAction("DEFER_TO_SESSION_END"))
         assertEquals("仅记入摘要", UiFormatters.formatWakeAction("IGNORE_TO_SUMMARY"))
     }
 
