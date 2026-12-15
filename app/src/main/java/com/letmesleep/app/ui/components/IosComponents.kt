@@ -64,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -126,112 +127,85 @@ fun NocturneAmbientBackdrop(
 ) {
     val animatedAccent by animateColorAsState(
         targetValue = accentColor,
-        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        animationSpec = tween(520, easing = FastOutSlowInEasing),
         label = "backdrop_accent"
     )
     val animatedSecondary by animateColorAsState(
         targetValue = secondaryColor,
-        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        animationSpec = tween(520, easing = FastOutSlowInEasing),
         label = "backdrop_secondary"
     )
 
-    val infinite = rememberInfiniteTransition(label = "nocturne_sky")
-    val drift by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 2f * PI.toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(22_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "aurora_drift"
-    )
-    val twinkle by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 2f * PI.toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(6_400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "star_twinkle"
-    )
-
-    Box(modifier = modifier.fillMaxSize()) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRect(
-                brush = Brush.verticalGradient(
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val skyBrush = Brush.verticalGradient(
                     colors = listOf(
                         Color(0xFF050710),
                         Color(0xFF0A1024),
                         Color(0xFF05070E)
                     )
                 )
-            )
-
-            val cx1 = size.width * (0.28f + 0.14f * cos(drift))
-            val cy1 = size.height * (0.18f + 0.06f * sin(drift))
-            val r1 = size.width * 0.92f
-            drawCircle(
-                brush = Brush.radialGradient(
+                val c1 = Offset(size.width * 0.28f, size.height * 0.18f)
+                val r1 = size.width * 0.92f
+                val aurora1 = Brush.radialGradient(
                     colors = listOf(
                         animatedAccent.copy(alpha = 0.22f),
                         animatedAccent.copy(alpha = 0.06f),
                         Color.Transparent
                     ),
-                    center = Offset(cx1, cy1),
+                    center = c1,
                     radius = r1
-                ),
-                center = Offset(cx1, cy1),
-                radius = r1
-            )
-
-            val cx2 = size.width * (0.76f - 0.12f * sin(drift))
-            val cy2 = size.height * (0.48f + 0.08f * cos(drift))
-            val r2 = size.width * 0.78f
-            drawCircle(
-                brush = Brush.radialGradient(
+                )
+                val c2 = Offset(size.width * 0.76f, size.height * 0.48f)
+                val r2 = size.width * 0.78f
+                val aurora2 = Brush.radialGradient(
                     colors = listOf(
                         animatedSecondary.copy(alpha = 0.16f),
                         animatedSecondary.copy(alpha = 0.03f),
                         Color.Transparent
                     ),
-                    center = Offset(cx2, cy2),
+                    center = c2,
                     radius = r2
-                ),
-                center = Offset(cx2, cy2),
-                radius = r2
-            )
+                )
 
-            for (star in NOCTURNE_STARS) {
-                val alpha = 0.16f + 0.34f * ((sin(twinkle + star.phaseOffset) + 1f) * 0.5f)
-                val center = Offset(size.width * star.xFraction, size.height * star.yFraction)
-                val starColor = (if (star.isGold) IosPalette.MoonlightGold else Color.White).copy(alpha = alpha)
-                if (star.isFourPoint) {
-                    val arm = (star.radiusDp * 2.2f).dp.toPx()
-                    val stroke = 1.dp.toPx()
-                    drawLine(
-                        color = starColor,
-                        start = Offset(center.x - arm, center.y),
-                        end = Offset(center.x + arm, center.y),
-                        strokeWidth = stroke,
-                        cap = StrokeCap.Round
-                    )
-                    drawLine(
-                        color = starColor,
-                        start = Offset(center.x, center.y - arm),
-                        end = Offset(center.x, center.y + arm),
-                        strokeWidth = stroke,
-                        cap = StrokeCap.Round
-                    )
-                } else {
-                    drawCircle(
-                        color = starColor,
-                        radius = star.radiusDp.dp.toPx(),
-                        center = center
-                    )
+                onDrawBehind {
+                    drawRect(brush = skyBrush)
+                    drawCircle(brush = aurora1, center = c1, radius = r1)
+                    drawCircle(brush = aurora2, center = c2, radius = r2)
+                    for (star in NOCTURNE_STARS) {
+                        val alpha = 0.24f + (star.phaseOffset / (2f * PI.toFloat())) * 0.24f
+                        val center = Offset(size.width * star.xFraction, size.height * star.yFraction)
+                        val starColor = (if (star.isGold) IosPalette.MoonlightGold else Color.White).copy(alpha = alpha)
+                        if (star.isFourPoint) {
+                            val arm = (star.radiusDp * 2.2f).dp.toPx()
+                            val stroke = 1.dp.toPx()
+                            drawLine(
+                                color = starColor,
+                                start = Offset(center.x - arm, center.y),
+                                end = Offset(center.x + arm, center.y),
+                                strokeWidth = stroke,
+                                cap = StrokeCap.Round
+                            )
+                            drawLine(
+                                color = starColor,
+                                start = Offset(center.x, center.y - arm),
+                                end = Offset(center.x, center.y + arm),
+                                strokeWidth = stroke,
+                                cap = StrokeCap.Round
+                            )
+                        } else {
+                            drawCircle(
+                                color = starColor,
+                                radius = star.radiusDp.dp.toPx(),
+                                center = center
+                            )
+                        }
+                    }
                 }
             }
-        }
-    }
+    )
 }
 
 /**
@@ -393,17 +367,6 @@ fun NocturnePrimaryButton(
         label = "btn_end"
     )
 
-    val infinite = rememberInfiniteTransition(label = "btn_shimmer")
-    val shimmerProgress by infinite.animateFloat(
-        initialValue = -0.4f,
-        targetValue = 1.6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "shimmer_sweep"
-    )
-
     val shape = RoundedCornerShape(16.dp)
     Box(
         modifier = modifier
@@ -437,22 +400,6 @@ fun NocturnePrimaryButton(
             ),
         contentAlignment = Alignment.Center
     ) {
-        if (enabled && shimmerProgress in 0f..1.2f) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val x = size.width * shimmerProgress
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.White.copy(alpha = 0.14f),
-                            Color.Transparent
-                        ),
-                        start = Offset(x - 140f, 0f),
-                        end = Offset(x + 80f, size.height)
-                    )
-                )
-            }
-        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -954,6 +901,7 @@ fun PrecisionSleepDial(
     cardinalLabels: List<String> = emptyList(),
     onTapCenter: (() -> Unit)? = null,
     onDragProgress: ((Float) -> Unit)? = null,
+    onDragFinished: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
@@ -977,25 +925,34 @@ fun PrecisionSleepDial(
         label = "knob_scale"
     )
 
-    val infinite = rememberInfiniteTransition(label = "dial_ambient")
-    val breathAlpha by infinite.animateFloat(
-        initialValue = 0.05f,
-        targetValue = 0.22f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "breath_alpha"
-    )
-    val orbitalDeg by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(14_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "orbital_deg"
-    )
+    val breathAlpha: Float
+    val orbitalDeg: Float
+    if (breathing) {
+        val infinite = rememberInfiniteTransition(label = "dial_ambient")
+        val a by infinite.animateFloat(
+            initialValue = 0.05f,
+            targetValue = 0.22f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(2600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "breath_alpha"
+        )
+        val deg by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(14_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "orbital_deg"
+        )
+        breathAlpha = a
+        orbitalDeg = deg
+    } else {
+        breathAlpha = 0f
+        orbitalDeg = 0f
+    }
 
     Box(
         modifier = modifier.size(252.dp),
@@ -1009,8 +966,14 @@ fun PrecisionSleepDial(
                         base.pointerInput(tickCount) {
                             detectDragGestures(
                                 onDragStart = { isDragging = true },
-                                onDragEnd = { isDragging = false },
-                                onDragCancel = { isDragging = false }
+                                onDragEnd = {
+                                    isDragging = false
+                                    onDragFinished?.invoke()
+                                },
+                                onDragCancel = {
+                                    isDragging = false
+                                    onDragFinished?.invoke()
+                                }
                             ) { change, _ ->
                                 change.consume()
                                 val cx = size.width / 2f
