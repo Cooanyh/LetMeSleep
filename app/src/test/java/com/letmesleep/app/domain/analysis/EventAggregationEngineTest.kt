@@ -93,4 +93,62 @@ class EventAggregationEngineTest {
         assertEquals(TriState.YES, result.requiresUser)
         assertEquals(EventRisk.HIGH, result.risk)
     }
+
+    @Test
+    fun `allowCloudAi false skips cloud provider and stays LOCAL_ONLY`() = runTest {
+        var cloudCalled = false
+        val fakeAi = object : AiProvider {
+            override suspend fun analyze(request: EventAnalysisRequest): AiCallResult {
+                cloudCalled = true
+                return AiCallResult.Failure("should not be called")
+            }
+            override suspend fun testConnection(): Result<String> = Result.success("ok")
+        }
+        val engine = EventAggregationEngine(fakeAi)
+        val outcome = engine.evaluate(
+            request = request(rev = 1).copy(allowCloudAi = false),
+            currentRevisionProvider = { 1 },
+            priorRisk = null,
+            reliableNormalWakeAt = null,
+            wakeConfig = WakeCalculationConfig(15, 15)
+        )
+        assertFalse(cloudCalled)
+        assertEquals("LOCAL_ONLY", outcome.validationStatus)
+        assertEquals("local-privacy", outcome.modelUsed)
+    }
+
+    @Test
+    fun `CATCH_UP sensitivity suppresses medium non-immediate task`() = runTest {
+        val ai = object : AiProvider {
+            override suspend fun analyze(request: EventAnalysisRequest): AiCallResult {
+                return AiCallResult.Success(
+                    AiDecisionResponse(
+                        schemaVersion = "1.0",
+                        requestId = request.requestId,
+                        sessionId = request.sessionId,
+                        eventId = request.eventId,
+                        eventRevision = request.eventRevision,
+                        requiresUser = TriState.YES,
+                        risk = EventRisk.MEDIUM,
+                        urgency = EventUrgency.TIME_BOUND,
+                        eventStatus = EventStatus.OPEN,
+                        evidenceIds = listOf("m-1"),
+                        reason = "一般事项"
+                    ),
+                    modelUsed = "fake"
+                )
+            }
+            override suspend fun testConnection(): Result<String> = Result.success("ok")
+        }
+        val engine = EventAggregationEngine(ai)
+        val outcome = engine.evaluate(
+            request = request(rev = 1).copy(sensitivityPreset = "CATCH_UP"),
+            currentRevisionProvider = { 1 },
+            priorRisk = null,
+            reliableNormalWakeAt = null,
+            wakeConfig = WakeCalculationConfig(15, 15)
+        )
+        assertEquals(TriState.NO, outcome.decision.requiresUser)
+        assertEquals(WakeAction.IGNORE_TO_SUMMARY, outcome.wakeResult?.action)
+    }
 }

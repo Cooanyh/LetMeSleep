@@ -28,6 +28,9 @@ interface RestSessionDao {
     @Query("SELECT * FROM rest_sessions WHERE id = :id")
     suspend fun getById(id: String): RestSessionEntity?
 
+    @Query("SELECT * FROM rest_sessions WHERE startAtMillis >= :sinceMillis ORDER BY startAtMillis DESC")
+    suspend fun getSessionsSince(sinceMillis: Long): List<RestSessionEntity>
+
     @Query("DELETE FROM rest_sessions WHERE startAtMillis < :cutoffMillis AND state IN ('COMPLETED', 'FAILED')")
     suspend fun deleteOlderThan(cutoffMillis: Long)
 
@@ -97,6 +100,9 @@ interface NotificationDao {
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND receivedAtMillis >= :sinceMillis ORDER BY receivedAtMillis DESC LIMIT 10")
     suspend fun getRecentMessagesForConversationSince(conversationId: String, sinceMillis: Long): List<MessageEntity>
 
+    @Query("SELECT COUNT(*) FROM messages WHERE receivedAtMillis >= :sinceMillis")
+    suspend fun countMessagesSince(sinceMillis: Long): Int
+
     @Query("DELETE FROM messages WHERE receivedAtMillis < :cutoffMillis")
     suspend fun deleteMessagesOlderThan(cutoffMillis: Long)
 
@@ -162,6 +168,9 @@ interface EventDao {
     @Query("SELECT * FROM events WHERE sessionId = :sessionId AND conversationId = :conversationId AND status IN ('OPEN', 'UPDATED') ORDER BY updatedAtMillis DESC LIMIT 1")
     suspend fun findActiveEventForSessionConversation(sessionId: String, conversationId: String): EventEntity?
 
+    @Query("SELECT * FROM events WHERE sessionId = :sessionId AND conversationId = :conversationId AND status IN ('OPEN', 'UPDATED') ORDER BY updatedAtMillis DESC LIMIT 10")
+    suspend fun findActiveEventsForSessionConversation(sessionId: String, conversationId: String): List<EventEntity>
+
     @Query("SELECT * FROM events WHERE id = :id")
     suspend fun getEventById(id: String): EventEntity?
 
@@ -179,6 +188,9 @@ interface EventDao {
 
     @Query("SELECT * FROM decision_logs WHERE sessionId = :sessionId ORDER BY createdAtMillis DESC")
     fun observeDecisionsForSession(sessionId: String): Flow<List<DecisionLogEntity>>
+
+    @Query("SELECT * FROM decision_logs WHERE createdAtMillis >= :sinceMillis ORDER BY createdAtMillis DESC")
+    suspend fun getDecisionsSince(sinceMillis: Long): List<DecisionLogEntity>
 
     @Query("DELETE FROM decision_logs WHERE createdAtMillis < :cutoffMillis")
     suspend fun deleteDecisionsOlderThan(cutoffMillis: Long)
@@ -239,6 +251,9 @@ interface CoverageGapDao {
 
     @Query("SELECT * FROM coverage_gaps WHERE sessionId = :sessionId ORDER BY startAtMillis DESC")
     fun observeForSession(sessionId: String): Flow<List<CoverageGapEntity>>
+
+    @Query("SELECT COUNT(*) FROM coverage_gaps WHERE startAtMillis >= :sinceMillis")
+    suspend fun countGapsSince(sinceMillis: Long): Int
 
     @Query("UPDATE coverage_gaps SET endAtMillis = :endAtMillis WHERE endAtMillis IS NULL")
     suspend fun closeOpenGaps(endAtMillis: Long)

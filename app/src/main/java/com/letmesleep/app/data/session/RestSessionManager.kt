@@ -198,15 +198,24 @@ class RestSessionManager(
         title: String,
         reason: String
     ) {
-        // Cancel older plans for the same event whenever event updates/cancels/defers
+        val session = restSessionDao.getById(sessionId)
+        val exceedsPlannedWake = action == WakeAction.SCHEDULE_WAKE &&
+            session?.plannedEndAtMillis != null &&
+            (targetWakeAtMillis ?: Long.MAX_VALUE) >= session.plannedEndAtMillis
+
+        // Cancel older plans for the same event whenever event updates/cancels/defers/exceeds wakeup
         val existingPlans = wakePlanDao.getActivePlansForEvent(eventId)
         for (old in existingPlans) {
-            if (old.revision < revision || action == WakeAction.IGNORE_TO_SUMMARY || action == WakeAction.DEFER_TO_SESSION_END) {
+            if (old.revision < revision ||
+                exceedsPlannedWake ||
+                action == WakeAction.IGNORE_TO_SUMMARY ||
+                action == WakeAction.DEFER_TO_SESSION_END
+            ) {
                 outboxProcessor.enqueueCancel(old)
             }
         }
 
-        if (guardMode != GuardMode.REAL.name) {
+        if (guardMode != GuardMode.REAL.name || exceedsPlannedWake) {
             outboxProcessor.flushPending()
             return
         }

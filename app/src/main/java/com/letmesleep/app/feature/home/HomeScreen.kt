@@ -83,7 +83,9 @@ import com.letmesleep.app.AppContainer
 import com.letmesleep.app.R
 import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.domain.model.AiProviderStatus
+import com.letmesleep.app.domain.model.ListenerConnectionState
 import com.letmesleep.app.domain.model.SystemHealthSnapshot
+import com.letmesleep.app.domain.policy.PolicyStrategy
 import com.letmesleep.app.domain.policy.RestMode
 import com.letmesleep.app.domain.session.GuardMode
 import com.letmesleep.app.ui.components.CompactStatusBadge
@@ -120,6 +122,7 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val settings by container.settingsRepository.settings.collectAsState(initial = AppSettings())
+    val policies by remember(container) { container.database.sourcePolicyDao().observeAll() }.collectAsState(initial = emptyList())
     val activeSession by remember(container) { container.database.restSessionDao().observeActiveSession() }.collectAsState(initial = null)
     val activePlans by remember(container) { container.database.wakePlanDao().observeActivePlans() }.collectAsState(initial = emptyList())
     val sessionId = activeSession?.id
@@ -176,6 +179,8 @@ fun HomeScreen(
 
     var showTimeSheet by remember { mutableStateOf(false) }
     var showNapSheet by remember { mutableStateOf(false) }
+    var showWatchSheet by remember { mutableStateOf(false) }
+    var showConfirmSheet by remember { mutableStateOf(false) }
     var actionFeedback by remember { mutableStateOf("") }
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -252,6 +257,156 @@ fun HomeScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(20.dp))
+            }
+        }
+    }
+
+    if (showConfirmSheet) {
+        val enabledPolicies = policies.filter { it.enabled }
+        val alwaysWakeCount = enabledPolicies.count { it.strategy == PolicyStrategy.ALWAYS_WAKE.name }
+        val aiSmartCount = enabledPolicies.count {
+            it.strategy in setOf(PolicyStrategy.SMART.name, PolicyStrategy.HIGH_ATTENTION.name, PolicyStrategy.LOW_ATTENTION.name)
+        }
+        val silenceCount = enabledPolicies.count { it.strategy == PolicyStrategy.NEVER_WAKE.name }
+        val sensitivityLabel = when (settings.guardSensitivityPreset) {
+            "CATCH_UP" -> "补觉模式（高门槛降噪）"
+            "ON_CALL" -> "待命模式（低门槛保守介入）"
+            else -> "均衡模式"
+        }
+        val plannedLabel = when (selectedMode) {
+            RestMode.NIGHT -> if (nightManualEnd) "自然醒（最长保护12小时）" else "%02d:%02d".format(nightWakeHour, nightWakeMinute)
+            RestMode.NAP -> "${napDurationMin} 分钟后"
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showConfirmSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = IosPalette.DeepNightSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "今晚由我为你值守 · 睡前确认",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = IosPalette.LabelPrimary
+                )
+                IosGroupedSection {
+                    IosSettingsRow(
+                        title = "休息与值守",
+                        valueText = "${UiFormatters.formatRestMode(selectedMode.name)} · ${UiFormatters.formatGuardMode(selectedGuard.name)}"
+                    )
+                    IosInsetDivider(startPaddingDp = 16)
+                    IosSettingsRow(title = "预计起床", valueText = plannedLabel)
+                    IosInsetDivider(startPaddingDp = 16)
+                    IosSettingsRow(title = "灵敏度预设", valueText = sensitivityLabel, valueColor = IosPalette.IceBlue)
+                    IosInsetDivider(startPaddingDp = 16)
+                    IosSettingsRow(
+                        title = "通知监听 / AI 服务",
+                        valueText = "${if (health.notificationListenerState == ListenerConnectionState.CONNECTED) "监听正常" else "监听未连接"} · ${if (aiStatus == AiProviderStatus.CONNECTED) "AI已连接" else "本地兜底"}",
+                        valueColor = if (health.notificationListenerState == ListenerConnectionState.CONNECTED) IosPalette.Green else IosPalette.Amber
+                    )
+                    IosInsetDivider(startPaddingDp = 16)
+                    IosSettingsRow(
+                        title = "规则覆盖",
+                        valueText = "${alwaysWakeCount}必醒 · ${aiSmartCount}智能 · ${silenceCount}静默"
+                    )
+                    if (settings.watchIntentText.isNotBlank()) {
+                        IosInsetDivider(startPaddingDp = 16)
+                        IosSettingsRow(
+                            title = "等待特定消息",
+                            subtitle = settings.watchIntentText,
+                            valueColor = IosPalette.Amber
+                        )
+                    }
+                }
+                Button(
+                    onClick = {
+                        showConfirmSheet = false
+                        scope.launch {
+                            val plannedEnd = when (selectedMode) {
+                                RestMode.NIGHT -> if (nightManualEnd) null else nextOccurrenceMillis(nightWakeHour, nightWakeMinute)
+                                RestMode.NAP -> System.currentTimeMillis() + napDurationMin * 60_000L
+                            }
+                            val res = container.restSessionManager.startSession(
+                                mode = selectedMode,
+                                requestedGuardMode = selectedGuard,
+                                plannedEndAtMillis = plannedEnd
+                            )
+                            actionFeedback = res.fold(
+                                onSuccess = {
+                                    "已启动${UiFormatters.formatRestMode(it.mode)}（${UiFormatters.formatGuardMode(it.guardMode)}）"
+                                },
+                                onFailure = { "启动失败: ${it.message}" }
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                ) {
+                    Text(if (selectedGuard == GuardMode.REAL) "确认开始真实值守" else "确认开始影子值守")
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+        }
+    }
+
+    if (showWatchSheet) {
+        var watchDraft by remember(settings.watchIntentText) { mutableStateOf(settings.watchIntentText) }
+        ModalBottomSheet(
+            onDismissRequest = { showWatchSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = IosPalette.DeepNightSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("等待特定消息（可选）", style = MaterialTheme.typography.titleMedium, color = IosPalette.LabelPrimary)
+                Text(
+                    "输入睡前最挂念的一件事，AI 和本地兜底都会优先关注并及时叫醒你。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IosPalette.LabelSecondary
+                )
+                OutlinedTextField(
+                    value = watchDraft,
+                    onValueChange = { watchDraft = it },
+                    label = { Text("例如：等老师通知明天是否到校") },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                container.settingsRepository.updateWatchIntent("")
+                                showWatchSheet = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("清空", color = IosPalette.LabelSecondary) }
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                container.settingsRepository.updateWatchIntent(watchDraft)
+                                showWatchSheet = false
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("保存") }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
@@ -752,6 +907,41 @@ fun HomeScreen(
                                 showChevron = true,
                                 onClick = onOpenDiagnostics
                             )
+                            IosInsetDivider()
+                            IosSettingsRow(
+                                icon = Icons.Default.AutoAwesome,
+                                iconTint = if (settings.watchIntentText.isNotBlank()) IosPalette.Amber else IosPalette.LabelTertiary,
+                                title = "等待特定消息",
+                                subtitle = settings.watchIntentText.ifBlank { "可选：输入睡前挂念的通知或事项" },
+                                valueText = if (settings.watchIntentText.isNotBlank()) "已设置" else "未设置",
+                                valueColor = if (settings.watchIntentText.isNotBlank()) IosPalette.Amber else IosPalette.LabelSecondary,
+                                showChevron = true,
+                                onClick = { showWatchSheet = true }
+                            )
+                            IosInsetDivider()
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("值守灵敏度模式", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val presets = listOf(
+                                        "BALANCED" to "均衡",
+                                        "CATCH_UP" to "补觉(少打扰)",
+                                        "ON_CALL" to "待命(高敏感)"
+                                    )
+                                    items(presets) { (key, label) ->
+                                        NocturneQuickChip(
+                                            label = label,
+                                            selected = settings.guardSensitivityPreset == key,
+                                            accentColor = IosPalette.IceBlue,
+                                            onClick = {
+                                                scope.launch { container.settingsRepository.updateGuardSensitivity(key) }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         val isRealSelected = selectedGuard == GuardMode.REAL
@@ -760,25 +950,7 @@ fun HomeScreen(
                             icon = if (isRealSelected) Icons.Default.Shield else Icons.Default.Bedtime,
                             accentColor = if (isRealSelected) IosPalette.EmeraldGuard else IosPalette.AccentBlue,
                             secondaryColor = if (isRealSelected) IosPalette.IceBlue else IosPalette.AuroraIndigo,
-                            onClick = {
-                                scope.launch {
-                                    val plannedEnd = when (selectedMode) {
-                                        RestMode.NIGHT -> if (nightManualEnd) null else nextOccurrenceMillis(nightWakeHour, nightWakeMinute)
-                                        RestMode.NAP -> System.currentTimeMillis() + napDurationMin * 60_000L
-                                    }
-                                    val res = container.restSessionManager.startSession(
-                                        mode = selectedMode,
-                                        requestedGuardMode = selectedGuard,
-                                        plannedEndAtMillis = plannedEnd
-                                    )
-                                    actionFeedback = res.fold(
-                                        onSuccess = {
-                                            "已启动${UiFormatters.formatRestMode(it.mode)}（${UiFormatters.formatGuardMode(it.guardMode)}）"
-                                        },
-                                        onFailure = { "启动失败: ${it.message}" }
-                                    )
-                                }
-                            }
+                            onClick = { showConfirmSheet = true }
                         )
                     }
                 }

@@ -41,6 +41,8 @@ class RestSessionManagerDegradeTest {
         override fun observeLatestSession(): Flow<RestSessionEntity?> = flowOf(sessions.values.lastOrNull())
         override fun observeRecentSessions(limit: Int): Flow<List<RestSessionEntity>> = flowOf(sessions.values.toList())
         override suspend fun getById(id: String): RestSessionEntity? = sessions[id]
+        override suspend fun getSessionsSince(sinceMillis: Long): List<RestSessionEntity> =
+            sessions.values.filter { it.startAtMillis >= sinceMillis }
         override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
         override suspend fun deleteAll() { sessions.clear() }
     }
@@ -54,6 +56,8 @@ class RestSessionManagerDegradeTest {
         override suspend fun closeOpenGaps(endAtMillis: Long) {
             gaps.replaceAll { if (it.endAtMillis == null) it.copy(endAtMillis = endAtMillis) else it }
         }
+        override suspend fun countGapsSince(sinceMillis: Long): Int =
+            gaps.count { it.startAtMillis >= sinceMillis }
         override suspend fun deleteAll() { gaps.clear() }
     }
 
@@ -76,12 +80,14 @@ class RestSessionManagerDegradeTest {
         override suspend fun insertDecisionLog(log: DecisionLogEntity) = Unit
         override suspend fun findActiveEventForConversation(conversationId: String): EventEntity? = null
         override suspend fun findActiveEventForSessionConversation(sessionId: String, conversationId: String): EventEntity? = null
+        override suspend fun findActiveEventsForSessionConversation(sessionId: String, conversationId: String): List<EventEntity> = emptyList()
         override suspend fun getEventById(id: String): EventEntity? = null
         override suspend fun getEvidenceMessagesForEvent(eventId: String): List<MessageEntity> = emptyList()
         override fun observeEventsForSession(sessionId: String): Flow<List<EventEntity>> = flowOf(emptyList())
         override fun observeRecentEvents(): Flow<List<EventEntity>> = flowOf(emptyList())
         override fun observeRecentDecisions(): Flow<List<DecisionLogEntity>> = flowOf(emptyList())
         override fun observeDecisionsForSession(sessionId: String): Flow<List<DecisionLogEntity>> = flowOf(emptyList())
+        override suspend fun getDecisionsSince(sinceMillis: Long): List<DecisionLogEntity> = emptyList()
         override suspend fun deleteDecisionsOlderThan(cutoffMillis: Long) = Unit
         override suspend fun deleteEventsOlderThan(cutoffMillis: Long) = Unit
         override suspend fun deleteAllDecisions() = Unit
@@ -200,5 +206,159 @@ class RestSessionManagerDegradeTest {
         assertFalse(manager.handleListenerDisconnected())
         assertEquals(0, dnd.disableCalls)
         assertEquals(0, gapDao.gaps.size)
+    }
+
+    @Test
+    fun `handleWakeAction cancels existing plans and skips scheduling when wake exceeds planned end`() = runTest {
+        val active = RestSessionEntity(
+            id = "s-real-wake",
+            mode = "NIGHT",
+            guardMode = "REAL",
+            startAtMillis = 1_000L,
+            plannedEndAtMillis = 10_000L,
+            actualEndAtMillis = null,
+            state = "ACTIVE",
+            policySnapshotJson = "{}",
+            health = "HEALTHY"
+        )
+        val sessionDao = FakeRestSessionDao(active)
+        val gapDao = FakeCoverageGapDao()
+        val dnd = FakeDndController()
+        var scheduledCount = 0
+        var cancelledCount = 0
+        val existingPlan = WakePlanEntity(
+            id = "p-old",
+            sessionId = "s-real-wake",
+            eventId = "ev-1",
+            planType = "EVENT_WAKE",
+            revision = 1,
+            targetAtMillis = 8_000L,
+            latestSafeWakeAtMillis = 8_000L,
+            state = "SCHEDULED",
+            alarmIdentity = "letmesleep://alarm/plan/p-old",
+            title = "Old",
+            reason = "Old"
+        )
+        val wakeDao = object : WakePlanDao {
+            val plans = linkedMapOf("p-old" to existingPlan)
+            val outbox = linkedMapOf<String, OutboxOperationEntity>()
+            override suspend fun upsertPlan(plan: WakePlanEntity) { plans[plan.id] = plan }
+            override suspend fun upsertOutbox(op: OutboxOperationEntity) { outbox[op.id] = op }
+            override suspend fun getPlanById(id: String): WakePlanEntity? = plans[id]
+            override suspend fun getActivePlansForEvent(eventId: String): List<WakePlanEntity> =
+                plans.values.filter { it.eventId == eventId && it.state in setOf("PENDING", "SCHEDULED") }
+            override suspend fun getActivePlansForSession(sessionId: String): List<WakePlanEntity> =
+                plans.values.filter { it.sessionId == sessionId && it.state in setOf("PENDING", "SCHEDULED") }
+            override fun observeActivePlans(): Flow<List<WakePlanEntity>> = flowOf(plans.values.toList())
+            override fun observePlansForSession(sessionId: String): Flow<List<WakePlanEntity>> = flowOf(plans.values.toList())
+            override suspend fun getPendingOutbox(): List<OutboxOperationEntity> =
+                outbox.values.filter { it.state == "PENDING" }
+            override suspend fun deleteAllPlans() { plans.clear() }
+            override suspend fun deleteAllOutbox() { outbox.clear() }
+        }
+        val outbox = OutboxProcessor(wakeDao, object : WakeScheduler {
+            override suspend fun schedule(plan: WakePlanEntity): ScheduleResult {
+                scheduledCount++
+                return ScheduleResult.Success
+            }
+            override suspend fun cancel(planId: String, alarmIdentity: String): ScheduleResult {
+                cancelledCount++
+                return ScheduleResult.Success
+            }
+        })
+        val manager = RestSessionManager(
+            restSessionDao = sessionDao,
+            wakePlanDao = wakeDao,
+            eventDao = FakeEventDao(),
+            coverageGapDao = gapDao,
+            outboxProcessor = outbox,
+            dndController = dnd
+        )
+
+        manager.handleWakeAction(
+            sessionId = "s-real-wake",
+            guardMode = "REAL",
+            eventId = "ev-1",
+            revision = 2,
+            action = com.letmesleep.app.domain.scheduling.WakeAction.SCHEDULE_WAKE,
+            targetWakeAtMillis = 12_000L, // after plannedEndAtMillis=10_000L
+            latestSafeWakeAtMillis = 12_000L,
+            title = "Test",
+            reason = "Late"
+        )
+        assertEquals(0, scheduledCount)
+        assertEquals(1, cancelledCount)
+        assertEquals("CANCELLED", wakeDao.plans["p-old"]?.state)
+    }
+
+    @Test
+    fun `endActiveSession cancels remaining SESSION_END alarm and disables DND`() = runTest {
+        val active = RestSessionEntity(
+            id = "s-end",
+            mode = "NIGHT",
+            guardMode = "REAL",
+            startAtMillis = 1_000L,
+            plannedEndAtMillis = 10_000L,
+            actualEndAtMillis = null,
+            state = "ACTIVE",
+            policySnapshotJson = "{}",
+            health = "HEALTHY"
+        )
+        val sessionDao = FakeRestSessionDao(active)
+        val gapDao = FakeCoverageGapDao()
+        val dnd = FakeDndController()
+        var cancelledCount = 0
+        val sessionEndPlan = WakePlanEntity(
+            id = "p-session-end",
+            sessionId = "s-end",
+            eventId = null,
+            planType = "SESSION_END",
+            revision = 1,
+            targetAtMillis = 10_000L,
+            latestSafeWakeAtMillis = 10_000L,
+            state = "SCHEDULED",
+            alarmIdentity = "letmesleep://alarm/plan/p-session-end",
+            title = "起床",
+            reason = "到点"
+        )
+        val wakeDao = object : WakePlanDao {
+            val plans = linkedMapOf("p-session-end" to sessionEndPlan)
+            val outbox = linkedMapOf<String, OutboxOperationEntity>()
+            override suspend fun upsertPlan(plan: WakePlanEntity) { plans[plan.id] = plan }
+            override suspend fun upsertOutbox(op: OutboxOperationEntity) { outbox[op.id] = op }
+            override suspend fun getPlanById(id: String): WakePlanEntity? = plans[id]
+            override suspend fun getActivePlansForEvent(eventId: String): List<WakePlanEntity> =
+                plans.values.filter { it.eventId == eventId && it.state in setOf("PENDING", "SCHEDULED") }
+            override suspend fun getActivePlansForSession(sessionId: String): List<WakePlanEntity> =
+                plans.values.filter { it.sessionId == sessionId && it.state in setOf("PENDING", "SCHEDULED") }
+            override fun observeActivePlans(): Flow<List<WakePlanEntity>> = flowOf(plans.values.toList())
+            override fun observePlansForSession(sessionId: String): Flow<List<WakePlanEntity>> = flowOf(plans.values.toList())
+            override suspend fun getPendingOutbox(): List<OutboxOperationEntity> =
+                outbox.values.filter { it.state == "PENDING" }
+            override suspend fun deleteAllPlans() { plans.clear() }
+            override suspend fun deleteAllOutbox() { outbox.clear() }
+        }
+        val outbox = OutboxProcessor(wakeDao, object : WakeScheduler {
+            override suspend fun schedule(plan: WakePlanEntity) = ScheduleResult.Success
+            override suspend fun cancel(planId: String, alarmIdentity: String): ScheduleResult {
+                cancelledCount++
+                return ScheduleResult.Success
+            }
+        })
+        val manager = RestSessionManager(
+            restSessionDao = sessionDao,
+            wakePlanDao = wakeDao,
+            eventDao = FakeEventDao(),
+            coverageGapDao = gapDao,
+            outboxProcessor = outbox,
+            dndController = dnd
+        )
+
+        val res = manager.endActiveSession()
+        assertTrue(res.isSuccess)
+        assertEquals(1, cancelledCount)
+        assertEquals(1, dnd.disableCalls)
+        assertEquals("CANCELLED", wakeDao.plans["p-session-end"]?.state)
+        assertEquals("COMPLETED", sessionDao.sessions["s-end"]?.state)
     }
 }

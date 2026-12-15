@@ -96,45 +96,55 @@ class EventAggregationEngine(
             )
         }
 
-        val aiResult = aiProvider.analyze(request)
-
-        // Discard stale AI result if newer message already bumped eventRevision
-        if (currentRevisionProvider() != request.eventRevision) {
-            val staleFallback = fallbackAnalyzer.analyze(request, "响应返回时事件版本已过期")
-            return EventDecisionOutcome(
-                eventId = request.eventId,
-                revision = request.eventRevision,
-                accepted = false,
-                validationStatus = "STALE_DISCARDED",
-                modelUsed = (aiResult as? AiCallResult.Success)?.modelUsed ?: "none",
-                decision = staleFallback,
-                wakeResult = null
+        val (finalDecision, validationStatus, modelUsed, completionDt, interventionDt) = if (!request.allowCloudAi) {
+            Quint(
+                fallbackAnalyzer.analyze(request, "该会话已设为禁止发送云端 AI，仅本地兜底分析"),
+                "LOCAL_ONLY",
+                "local-privacy",
+                null,
+                null
             )
-        }
+        } else {
+            val aiResult = aiProvider.analyze(request)
 
-        val (finalDecision, validationStatus, modelUsed, completionDt, interventionDt) = when (aiResult) {
-            is AiCallResult.Success -> {
-                when (val checked = validator.validate(request, aiResult.response, priorRisk)) {
-                    is DecisionValidationResult.Valid ->
-                        Quint(checked.response, "VALID", aiResult.modelUsed, checked.completionDeadline, checked.interventionDeadline)
-                    is DecisionValidationResult.Invalid ->
-                        Quint(
-                            fallbackAnalyzer.analyze(request, checked.errors.joinToString("; ")),
-                            checked.status,
-                            "${aiResult.modelUsed}->fallback",
-                            null,
-                            null
-                        )
-                }
-            }
-            is AiCallResult.Failure -> {
-                Quint(
-                    fallbackAnalyzer.analyze(request, aiResult.reason),
-                    "FALLBACK",
-                    "local-fallback",
-                    null,
-                    null
+            // Discard stale AI result if newer message already bumped eventRevision
+            if (currentRevisionProvider() != request.eventRevision) {
+                val staleFallback = fallbackAnalyzer.analyze(request, "响应返回时事件版本已过期")
+                return EventDecisionOutcome(
+                    eventId = request.eventId,
+                    revision = request.eventRevision,
+                    accepted = false,
+                    validationStatus = "STALE_DISCARDED",
+                    modelUsed = (aiResult as? AiCallResult.Success)?.modelUsed ?: "none",
+                    decision = staleFallback,
+                    wakeResult = null
                 )
+            }
+
+            when (aiResult) {
+                is AiCallResult.Success -> {
+                    when (val checked = validator.validate(request, aiResult.response, priorRisk)) {
+                        is DecisionValidationResult.Valid ->
+                            Quint(checked.response, "VALID", aiResult.modelUsed, checked.completionDeadline, checked.interventionDeadline)
+                        is DecisionValidationResult.Invalid ->
+                            Quint(
+                                fallbackAnalyzer.analyze(request, checked.errors.joinToString("; ")),
+                                checked.status,
+                                "${aiResult.modelUsed}->fallback",
+                                null,
+                                null
+                            )
+                    }
+                }
+                is AiCallResult.Failure -> {
+                    Quint(
+                        fallbackAnalyzer.analyze(request, aiResult.reason),
+                        "FALLBACK",
+                        "local-fallback",
+                        null,
+                        null
+                    )
+                }
             }
         }
 
@@ -160,6 +170,46 @@ class EventAggregationEngine(
                 }
             }
             else -> finalDecision
+        }.let { decision ->
+            when (request.sensitivityPreset) {
+                "CATCH_UP" -> {
+                    if (decision.risk in setOf(EventRisk.LOW, EventRisk.MEDIUM) && decision.urgency != EventUrgency.IMMEDIATE) {
+                        decision.copy(
+                            requiresUser = TriState.NO,
+                            reason = "${decision.reason}（补觉模式降噪）"
+                        )
+                    } else {
+                        decision
+                    }
+                }
+                "ON_CALL" -> {
+                    if (decision.requiresUser == TriState.UNKNOWN && decision.risk != EventRisk.LOW) {
+                        decision.copy(
+                            requiresUser = TriState.YES,
+                            reason = "${decision.reason}（待命模式保守介入）"
+                        )
+                    } else {
+                        decision
+                    }
+                }
+                else -> decision
+            }
+        }.let { decision ->
+            if (decision.eventStatus in setOf(EventStatus.CANCELLED, EventStatus.RESOLVED)) {
+                decision
+            } else {
+                val burst = BurstUrgencyDetector.detect(request.messages, request.isPrivateChat)
+                if (burst.escalated && (decision.risk != EventRisk.CRITICAL && !(decision.risk == EventRisk.HIGH && decision.urgency == EventUrgency.IMMEDIATE))) {
+                    decision.copy(
+                        requiresUser = TriState.YES,
+                        risk = EventRisk.HIGH,
+                        urgency = EventUrgency.IMMEDIATE,
+                        reason = "${decision.reason}（${burst.reason}）"
+                    )
+                } else {
+                    decision
+                }
+            }
         }
 
         if (adjustedDecision.eventStatus == EventStatus.CANCELLED || adjustedDecision.eventStatus == EventStatus.RESOLVED) {

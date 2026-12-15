@@ -63,12 +63,15 @@ import androidx.compose.ui.unit.dp
 import com.letmesleep.app.AppContainer
 import com.letmesleep.app.data.ai.AiProviderPresets
 import com.letmesleep.app.data.settings.AppSettings
+import com.letmesleep.app.domain.analysis.ActiveEventSummary
 import com.letmesleep.app.domain.analysis.ContextMessageSnippet
 import com.letmesleep.app.domain.analysis.EventAnalysisRequest
+import com.letmesleep.app.domain.analysis.EventMatcher
 import com.letmesleep.app.domain.analysis.UserProfileContext
 import com.letmesleep.app.domain.model.AiProviderStatus
 import com.letmesleep.app.domain.policy.PolicyStrategy
 import com.letmesleep.app.domain.policy.RestMode
+import com.letmesleep.app.domain.scheduling.WakeAction
 import com.letmesleep.app.domain.scheduling.WakeCalculationConfig
 import com.letmesleep.app.ui.components.CompactStatusBadge
 import com.letmesleep.app.ui.components.IosGroupedSection
@@ -87,16 +90,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.time.LocalDate
+import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 private data class SimResultPreview(
+    val round: Int,
+    val senderLabel: String,
+    val messageContent: String,
+    val eventTitle: String,
+    val isNewEvent: Boolean,
     val modelUsed: String,
     val validationStatus: String,
     val requiresUser: String,
     val risk: String,
     val urgency: String,
+    val completionDeadline: String?,
+    val latestSafeWake: String?,
     val reason: String,
     val action: String,
     val explanation: String
@@ -139,12 +152,20 @@ fun SettingsScreen(
     var profileLocations by remember { mutableStateOf("") }
     var profileExtra by remember { mutableStateOf("") }
 
-    var simMessage by remember { mutableStateOf("副社长: 请A组明天07:00前提交实习表") }
-    var simResult by remember { mutableStateOf<SimResultPreview?>(null) }
+    var simConversation by remember { mutableStateOf("班级通知群") }
+    var simSender by remember { mutableStateOf("辅导员") }
+    var simRestMode by remember { mutableStateOf(RestMode.NIGHT) }
+    var simWakePreset by remember { mutableStateOf("09:00") } // 自然醒 | 07:30 | 09:00
+    var simStrategy by remember { mutableStateOf(PolicyStrategy.SMART) }
+    var simMessage by remember { mutableStateOf("明天早上八点前把报名表发我，没交视为放弃") }
+    var simThread by remember { mutableStateOf<List<ContextMessageSnippet>>(emptyList()) }
+    var simActiveEvents by remember { mutableStateOf<List<ActiveEventSummary>>(emptyList()) }
+    var simHistory by remember { mutableStateOf<List<SimResultPreview>>(emptyList()) }
     var simRunning by remember { mutableStateOf(false) }
 
     var statusMsg by remember { mutableStateOf("") }
     var confirmWipe by remember { mutableStateOf(false) }
+    var showAiPreviewDialog by remember { mutableStateOf(false) }
 
     var expandAi by remember { mutableStateOf(aiStatus != AiProviderStatus.CONNECTED) }
     var expandProfile by remember { mutableStateOf(false) }
@@ -241,6 +262,35 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(12.dp))
             }
         }
+    }
+
+    if (showAiPreviewDialog) {
+        val sampleText = "您的验证码为 482910，手机号 13800138000，明早 09:00 前提交实验报告。"
+        val previewJson = remember(settings.redactSensitiveBeforeAi) {
+            container.aiProvider.buildUploadPreviewJson(sampleText, settings.redactSensitiveBeforeAi)
+        }
+        AlertDialog(
+            onDismissRequest = { showAiPreviewDialog = false },
+            containerColor = IosPalette.DeepNightSurface,
+            title = { Text("云端 AI 上传字段预览") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (settings.redactSensitiveBeforeAi) "已开启本地脱敏，以下为实际发送的 JSON 结构示例：" else "当前未开启脱敏，以下为实际发送的 JSON 结构示例：",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IosPalette.LabelSecondary
+                    )
+                    Text(
+                        text = previewJson,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = IosPalette.IceBlue
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAiPreviewDialog = false }) { Text("关闭") }
+            }
+        )
     }
 
     if (confirmWipe) {
@@ -610,14 +660,14 @@ fun SettingsScreen(
 
         item {
             IosGroupedSection(
-                header = "模拟消息实验室",
-                footer = "使用当前 AI 配置与个人背景对测试消息进行全链路试算，不触发真实闹钟。"
+                header = "AI 值守模拟器",
+                footer = "可配置来源、策略与起床时间并支持多轮追加（延期/取消/同群新事件），全程不触发真实闹钟。"
             ) {
                 IosSettingsRow(
                     icon = Icons.Default.Science,
                     iconTint = IosPalette.IceBlue,
-                    title = "AI + 唤醒时间试算",
-                    subtitle = "点击展开测试预设场景或自定义消息",
+                    title = "多轮 AI 值守试算 (${simHistory.size} 轮)",
+                    subtitle = "点击展开模拟群聊、私聊与事件更新闭环",
                     onClick = { expandSim = !expandSim },
                     trailing = {
                         RotatingChevron(expanded = expandSim)
@@ -633,9 +683,10 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         val presets = listOf(
-                            "紧急截止" to "副社长: 请A组明天07:00前提交实习表，逾期作废",
-                            "普通晚安" to "室友: 早点睡吧，明天上午没课",
-                            "会议取消" to "班长: 通知一下，明早8点的例会取消了，大家多睡会儿"
+                            "紧急截止" to "明天早上八点前把报名表交给我，逾期视为放弃",
+                            "同一事项延期" to "通知一下，报名表截止时间延期到明天下午五点",
+                            "同群新事项" to "明天上午八点半在学校南门口准时集合",
+                            "普通晚安" to "早点睡吧，明天上午没课"
                         )
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(presets) { (tag, content) ->
@@ -647,93 +698,229 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = simConversation,
+                                onValueChange = { simConversation = it },
+                                label = { Text("来源会话") },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f),
+                                singleLine = true
+                            )
+                            OutlinedTextField(
+                                value = simSender,
+                                onValueChange = { simSender = it },
+                                label = { Text("发信人") },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f),
+                                singleLine = true
+                            )
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                NocturneQuickChip(
+                                    label = if (simRestMode == RestMode.NIGHT) "夜间睡眠" else "午间小憩",
+                                    selected = true,
+                                    onClick = {
+                                        simRestMode = if (simRestMode == RestMode.NIGHT) RestMode.NAP else RestMode.NIGHT
+                                    }
+                                )
+                            }
+                            items(listOf("自然醒", "07:30", "09:00")) { wakeOpt ->
+                                NocturneQuickChip(
+                                    label = "起床:$wakeOpt",
+                                    selected = simWakePreset == wakeOpt,
+                                    accentColor = IosPalette.Amber,
+                                    onClick = { simWakePreset = wakeOpt }
+                                )
+                            }
+                            items(listOf(PolicyStrategy.SMART, PolicyStrategy.HIGH_ATTENTION, PolicyStrategy.LOW_ATTENTION)) { st ->
+                                NocturneQuickChip(
+                                    label = UiFormatters.formatPolicyStrategy(st.name),
+                                    selected = simStrategy == st,
+                                    accentColor = IosPalette.IceBlue,
+                                    onClick = { simStrategy = st }
+                                )
+                            }
+                        }
                         OutlinedTextField(
                             value = simMessage,
                             onValueChange = { simMessage = it },
-                            label = { Text("模拟消息正文") },
+                            label = { Text("追加消息正文") },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                             minLines = 2
                         )
-                        Button(
-                            enabled = !simRunning && simMessage.isNotBlank(),
-                            onClick = {
-                                scope.launch {
-                                    simRunning = true
-                                    val zone = ZoneId.systemDefault()
-                                    val profile = UserProfileContext(
-                                        aliases = profileAliases.trim(),
-                                        groups = profileGroups.trim(),
-                                        roles = profileRoles.trim(),
-                                        locations = profileLocations.trim(),
-                                        extraContext = profileExtra.trim()
-                                    )
-                                    val req = EventAnalysisRequest(
-                                        requestId = UUID.randomUUID().toString(),
-                                        sessionId = "dry-run",
-                                        eventId = "dry-event",
-                                        eventRevision = 1,
-                                        currentTimeIso = OffsetDateTime.now(zone).toString(),
-                                        zoneId = zone.id,
-                                        restMode = RestMode.NIGHT,
-                                        plannedEndTimeIso = null,
-                                        appliedStrategy = PolicyStrategy.SMART,
-                                        conversationLabel = "模拟群聊",
-                                        messages = listOf(
-                                            ContextMessageSnippet(
-                                                messageId = "m-dry-1",
-                                                senderLabel = "测试发信人",
-                                                content = simMessage,
-                                                receivedAtIso = OffsetDateTime.now(zone).toString()
-                                            )
-                                        ),
-                                        userProfile = profile
-                                    )
-                                    val outcome = container.aggregationEngine.evaluate(
-                                        request = req,
-                                        currentRevisionProvider = { 1 },
-                                        priorRisk = null,
-                                        reliableNormalWakeAt = null,
-                                        wakeConfig = WakeCalculationConfig(
-                                            preparationMinutes = nightPrep,
-                                            safetyBufferMinutes = nightBuf,
-                                            attentionWindowMinutes = attentionWin
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                enabled = !simRunning && simMessage.isNotBlank(),
+                                onClick = {
+                                    scope.launch {
+                                        simRunning = true
+                                        val zone = ZoneId.systemDefault()
+                                        val nowDt = OffsetDateTime.now(zone)
+                                        val msgId = "m-dry-${simThread.size + 1}"
+                                        val newSnippet = ContextMessageSnippet(
+                                            messageId = msgId,
+                                            senderLabel = simSender.ifBlank { "测试发信人" },
+                                            content = simMessage.trim(),
+                                            receivedAtIso = nowDt.toString()
                                         )
-                                    )
-                                    simRunning = false
-                                    simResult = SimResultPreview(
-                                        modelUsed = outcome.modelUsed,
-                                        validationStatus = UiFormatters.formatValidationStatus(outcome.validationStatus),
-                                        requiresUser = UiFormatters.formatRequiresUser(outcome.decision.requiresUser.name),
-                                        risk = UiFormatters.formatRiskLabel(outcome.decision.risk.name),
-                                        urgency = UiFormatters.formatUrgencyLabel(outcome.decision.urgency.name),
-                                        reason = outcome.decision.reason,
-                                        action = UiFormatters.formatWakeAction(outcome.wakeResult?.action?.name ?: "IGNORE_TO_SUMMARY"),
-                                        explanation = outcome.wakeResult?.explanation.orEmpty()
-                                    )
+                                        val updatedThread = simThread + newSnippet
+                                        val plannedEndIso = when (simWakePreset) {
+                                            "07:30" -> {
+                                                val t = LocalTime.of(7, 30)
+                                                val d = if (nowDt.toLocalTime().isAfter(t)) LocalDate.now(zone).plusDays(1) else LocalDate.now(zone)
+                                                OffsetDateTime.of(d, t, zone.rules.getOffset(nowDt.toInstant())).toString()
+                                            }
+                                            "09:00" -> {
+                                                val t = LocalTime.of(9, 0)
+                                                val d = if (nowDt.toLocalTime().isAfter(t)) LocalDate.now(zone).plusDays(1) else LocalDate.now(zone)
+                                                OffsetDateTime.of(d, t, zone.rules.getOffset(nowDt.toInstant())).toString()
+                                            }
+                                            else -> null
+                                        }
+                                        val profile = UserProfileContext(
+                                            aliases = profileAliases.trim(),
+                                            groups = profileGroups.trim(),
+                                            roles = profileRoles.trim(),
+                                            locations = profileLocations.trim(),
+                                            extraContext = profileExtra.trim()
+                                        )
+                                        val candidateId = "sim-event-${simActiveEvents.size + 1}"
+                                        val req = EventAnalysisRequest(
+                                            requestId = UUID.randomUUID().toString(),
+                                            sessionId = "dry-run",
+                                            eventId = candidateId,
+                                            eventRevision = 1,
+                                            currentTimeIso = nowDt.toString(),
+                                            zoneId = zone.id,
+                                            restMode = simRestMode,
+                                            plannedEndTimeIso = plannedEndIso,
+                                            appliedStrategy = simStrategy,
+                                            conversationLabel = simConversation.ifBlank { "模拟会话" },
+                                            messages = updatedThread,
+                                            userProfile = profile,
+                                            activeEvents = simActiveEvents
+                                        )
+                                        val wakeCfg = if (simRestMode == RestMode.NIGHT) {
+                                            WakeCalculationConfig(nightPrep, nightBuf, attentionWin)
+                                        } else {
+                                            WakeCalculationConfig(napPrep, napBuf, attentionWin)
+                                        }
+                                        val outcome = container.aggregationEngine.evaluate(
+                                            request = req,
+                                            currentRevisionProvider = { 1 },
+                                            priorRisk = null,
+                                            reliableNormalWakeAt = plannedEndIso?.let { OffsetDateTime.parse(it).toInstant() },
+                                            wakeConfig = wakeCfg
+                                        )
+                                        val d = outcome.decision
+                                        val matchedId = EventMatcher.resolveTargetEventId(
+                                            aiMatchedEventId = d.matchedEventId,
+                                            messageContent = newSnippet.content,
+                                            activeEvents = simActiveEvents,
+                                            isFallback = outcome.validationStatus != "VALID"
+                                        )
+                                        val isNew = matchedId == null
+                                        val targetEvId = matchedId ?: candidateId
+                                        val evTitle = d.eventTitle?.trim()?.takeIf { it.isNotEmpty() }
+                                            ?: simActiveEvents.firstOrNull { it.eventId == targetEvId }?.title
+                                            ?: "${newSnippet.senderLabel} 事项"
+
+                                        val newSummary = ActiveEventSummary(
+                                            eventId = targetEvId,
+                                            title = evTitle,
+                                            status = d.eventStatus.name,
+                                            risk = d.risk.name,
+                                            completionDeadlineAt = d.completionDeadlineAt,
+                                            reason = d.reason
+                                        )
+                                        simActiveEvents = simActiveEvents.filterNot { it.eventId == targetEvId } + newSummary
+                                        simThread = updatedThread
+
+                                        val fmt = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+                                        val latestSafeStr = if (outcome.wakeResult?.action == WakeAction.DEFER_TO_SESSION_END) {
+                                            "已自动取消唤醒（晚于起床时间，转为普通无提醒待办）"
+                                        } else {
+                                            outcome.wakeResult?.latestSafeWakeAt?.let {
+                                                fmt.format(it.atZone(zone))
+                                            }
+                                        }
+                                        val deadlineStr = d.completionDeadlineAt?.let { UiFormatters.formatIsoToFriendlyLocal(it) }
+
+                                        simHistory = simHistory + SimResultPreview(
+                                            round = simHistory.size + 1,
+                                            senderLabel = newSnippet.senderLabel,
+                                            messageContent = newSnippet.content,
+                                            eventTitle = evTitle,
+                                            isNewEvent = isNew,
+                                            modelUsed = outcome.modelUsed,
+                                            validationStatus = UiFormatters.formatValidationStatus(outcome.validationStatus),
+                                            requiresUser = UiFormatters.formatRequiresUser(d.requiresUser.name),
+                                            risk = UiFormatters.formatRiskLabel(d.risk.name),
+                                            urgency = UiFormatters.formatUrgencyLabel(d.urgency.name),
+                                            completionDeadline = deadlineStr,
+                                            latestSafeWake = latestSafeStr,
+                                            reason = d.reason,
+                                            action = UiFormatters.formatWakeAction(outcome.wakeResult?.action?.name ?: "IGNORE_TO_SUMMARY"),
+                                            explanation = outcome.wakeResult?.explanation.orEmpty()
+                                        )
+                                        simRunning = false
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
+                                Text(if (simRunning) "试算中..." else if (simThread.isEmpty()) "运行模拟分析" else "追加下一条")
+                            }
+                            if (simHistory.isNotEmpty()) {
+                                Button(
+                                    onClick = {
+                                        simThread = emptyList()
+                                        simActiveEvents = emptyList()
+                                        simHistory = emptyList()
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = IosPalette.ElevatedSurface)
+                                ) {
+                                    Text("清空")
                                 }
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
-                            Text(if (simRunning) "试算中..." else "运行模拟分析")
+                            }
                         }
-                        simResult?.let { res ->
+                        simHistory.reversed().forEach { res ->
                             NocturneGlassCard(cornerRadiusDp = 14) {
                                 Column(
                                     modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
+                                    Text(
+                                        text = "#${res.round} [${if (res.isNewEvent) "新建事项" else "更新既有事项"}] ${res.eventTitle}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = IosPalette.Amber
+                                    )
+                                    Text(
+                                        text = "${res.senderLabel}: ${res.messageContent}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = IosPalette.LabelSecondary
+                                    )
                                     Text(
                                         text = "${res.action} · ${res.risk} · ${res.requiresUser}",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = IosPalette.IceBlue
                                     )
+                                    if (res.completionDeadline != null || res.latestSafeWake != null) {
+                                        Text(
+                                            text = "截止：${res.completionDeadline ?: "无"} | 最晚安全唤醒：${res.latestSafeWake ?: "无"}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = IosPalette.Green
+                                        )
+                                    }
                                     Text(
                                         text = "紧迫度：${res.urgency} | 模型：${res.modelUsed} (${res.validationStatus})",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = IosPalette.LabelSecondary
+                                        color = IosPalette.LabelTertiary
                                     )
                                     Text(res.reason, style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelPrimary)
                                     if (res.explanation.isNotBlank()) {
@@ -808,14 +995,42 @@ fun SettingsScreen(
                         )
                         IosInsetDivider(startPaddingDp = 16)
                         NocturneStepperRow(
-                            title = "提前关注窗口 (H)",
-                            subtitle = "临近清醒窗口直接合并到正常闹钟",
+                            title = "紧急介入窗口 (H)",
+                            subtitle = "高风险事项最晚唤醒时间落入此窗口内立即唤醒；其余临近清醒窗口并入正常闹钟",
                             value = attentionWin,
                             minValue = 10,
                             maxValue = 240,
                             step = 10,
                             onValueChange = { attentionWin = it }
                         )
+                        val exampleDeadline = LocalTime.of(9, 0)
+                        val exampleSafeWake = exampleDeadline.minusMinutes(40L + nightPrep + nightBuf)
+                        val previewFmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
+                        NocturneGlassCard(
+                            cornerRadiusDp = 14,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "策略实时预览（夜间模式示例）",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = IosPalette.IceBlue
+                                )
+                                Text(
+                                    text = "若 07:00 收到 09:00 截止、预计耗时 40 分钟的事项：扣除准备 ${nightPrep} 分 + 缓冲 ${nightBuf} 分，最晚安全唤醒为 ${previewFmt.format(exampleSafeWake)}。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = IosPalette.LabelPrimary
+                                )
+                                Text(
+                                    text = "若属于高风险且距今 ≤ ${attentionWin} 分钟，将直接立即唤醒；若正常起床早于 ${previewFmt.format(exampleSafeWake)}，则延后至正常起床。",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = IosPalette.LabelSecondary
+                                )
+                            }
+                        }
                         Button(
                             onClick = {
                                 scope.launch {
@@ -878,6 +1093,55 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("保存并立即清理过期数据") }
                 }
+                IosInsetDivider(startPaddingDp = 16)
+                IosSettingsRow(
+                    title = "云端 AI 敏感信息脱敏",
+                    subtitle = "上传前本地遮蔽验证码、身份证号、银行卡号与手机号",
+                    trailing = {
+                        Switch(
+                            checked = settings.redactSensitiveBeforeAi,
+                            onCheckedChange = { checked ->
+                                scope.launch { container.settingsRepository.updatePrivacyControls(redactBeforeAi = checked) }
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = IosPalette.Green)
+                        )
+                    }
+                )
+                IosInsetDivider(startPaddingDp = 16)
+                IosSettingsRow(
+                    title = "仅休息期间采集通知",
+                    subtitle = "关闭非休息时段的通知监听归档，进一步减少日常数据留存",
+                    trailing = {
+                        Switch(
+                            checked = settings.captureOnlyDuringRest,
+                            onCheckedChange = { checked ->
+                                scope.launch { container.settingsRepository.updatePrivacyControls(captureOnlyDuringRest = checked) }
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = IosPalette.Green)
+                        )
+                    }
+                )
+                IosInsetDivider(startPaddingDp = 16)
+                IosSettingsRow(
+                    title = "锁屏响铃隐藏消息详情",
+                    subtitle = "闹钟响铃界面默认遮蔽消息正文，点击「查看详情」再显示",
+                    trailing = {
+                        Switch(
+                            checked = settings.hideContentOnLockscreen,
+                            onCheckedChange = { checked ->
+                                scope.launch { container.settingsRepository.updatePrivacyControls(hideOnLockscreen = checked) }
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = IosPalette.Green)
+                        )
+                    }
+                )
+                IosInsetDivider(startPaddingDp = 16)
+                IosSettingsRow(
+                    title = "预览 AI 上传字段与脱敏效果",
+                    subtitle = "查看一次 AI 请求实际发送的最小字段载荷",
+                    showChevron = true,
+                    onClick = { showAiPreviewDialog = true }
+                )
                 IosInsetDivider(startPaddingDp = 16)
                 IosSettingsRow(
                     icon = Icons.Default.Lock,

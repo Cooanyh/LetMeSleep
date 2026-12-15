@@ -232,6 +232,27 @@ fun InboxScreen(
                         )
                     }
                 }
+                val allowCloudAi = target.conversationId !in settings.aiBlockedConversationIds
+                IosGroupedSection(header = "来源级隐私控制") {
+                    IosSettingsRow(
+                        title = "允许发往云端 AI 分析",
+                        subtitle = if (allowCloudAi) "开启：可结合上下文智能判断" else "已禁止：该会话仅走本地规则兜底",
+                        trailing = {
+                            Switch(
+                                checked = allowCloudAi,
+                                onCheckedChange = { checked ->
+                                    scope.launch {
+                                        container.settingsRepository.setConversationCloudAiAllowed(target.conversationId, checked)
+                                    }
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = IosPalette.Green
+                                )
+                            )
+                        }
+                    )
+                }
                 IosGroupedSection(header = "选择命中策略（全部休息模式生效）") {
                     PolicyStrategy.entries.forEachIndexed { idx, st ->
                         if (idx > 0) IosInsetDivider(startPaddingDp = 16)

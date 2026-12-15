@@ -97,7 +97,19 @@ data class AiDecisionResponse(
     val resolutionEvidenceIds: List<String> = emptyList(),
     val reason: String,
     @Serializable(with = FlexibleStringListSerializer::class)
-    val uncertainty: List<String> = emptyList()
+    val uncertainty: List<String> = emptyList(),
+    val matchedEventId: String? = null,
+    val eventTitle: String? = null
+)
+
+@Serializable
+data class ActiveEventSummary(
+    val eventId: String,
+    val title: String,
+    val status: String,
+    val risk: String,
+    val completionDeadlineAt: String? = null,
+    val reason: String
 )
 
 @Serializable
@@ -137,7 +149,12 @@ data class EventAnalysisRequest(
     val appliedStrategy: PolicyStrategy,
     val conversationLabel: String,
     val messages: List<ContextMessageSnippet>,
-    val userProfile: UserProfileContext = UserProfileContext()
+    val userProfile: UserProfileContext = UserProfileContext(),
+    val activeEvents: List<ActiveEventSummary> = emptyList(),
+    val isPrivateChat: Boolean = false,
+    val watchIntent: String = "",
+    val allowCloudAi: Boolean = true,
+    val sensitivityPreset: String = "BALANCED"
 )
 
 sealed interface AiCallResult {

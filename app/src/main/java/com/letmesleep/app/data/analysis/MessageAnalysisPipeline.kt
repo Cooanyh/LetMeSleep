@@ -13,9 +13,11 @@ import com.letmesleep.app.data.db.SourcePolicyDao
 import com.letmesleep.app.data.security.TextCipher
 import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.data.settings.AppSettingsRepository
+import com.letmesleep.app.domain.analysis.ActiveEventSummary
 import com.letmesleep.app.domain.analysis.ContextMessageSnippet
 import com.letmesleep.app.domain.analysis.EventAnalysisRequest
 import com.letmesleep.app.domain.analysis.EventAggregationEngine
+import com.letmesleep.app.domain.analysis.EventMatcher
 import com.letmesleep.app.domain.analysis.EventRisk
 import com.letmesleep.app.domain.analysis.UserProfileContext
 import kotlinx.serialization.json.Json
@@ -145,38 +147,19 @@ class MessageAnalysisPipeline(
         val settings = prepared.settings
         val resolvedPolicy = prepared.resolvedPolicy
 
-        val existingEvent = eventDao.findActiveEventForSessionConversation(activeSession.id, conv.id)
-        val eventId = existingEvent?.id ?: UUID.randomUUID().toString()
-        val newRevision = (existingEvent?.revision ?: 0) + 1
-        val nowMillis = System.currentTimeMillis()
-        val priorRisk = existingEvent?.let { runCatching { EventRisk.valueOf(it.risk) }.getOrNull() }
-
-        // Save/bump event revision before async AI call so stale responses can be detected
-        eventDao.upsertEvent(
-            EventEntity(
-                id = eventId,
-                sessionId = activeSession.id,
-                conversationId = conv.id,
-                title = existingEvent?.title ?: "${conv.displayName} 事件",
-                status = existingEvent?.status ?: "OPEN",
-                risk = existingEvent?.risk ?: "UNKNOWN",
-                urgency = existingEvent?.urgency ?: "UNKNOWN",
-                completionDeadlineAtIso = existingEvent?.completionDeadlineAtIso,
-                interventionDeadlineAtIso = existingEvent?.interventionDeadlineAtIso,
-                estimatedMaxMinutes = existingEvent?.estimatedMaxMinutes,
-                revision = newRevision,
-                requiresUser = existingEvent?.requiresUser ?: "UNKNOWN",
-                reason = existingEvent?.reason ?: "等待分析",
-                updatedAtMillis = nowMillis
+        val activeEventsInDb = eventDao.findActiveEventsForSessionConversation(activeSession.id, conv.id)
+        val activeEventSummaries = activeEventsInDb.map { ev ->
+            ActiveEventSummary(
+                eventId = ev.id,
+                title = ev.title,
+                status = ev.status,
+                risk = ev.risk,
+                completionDeadlineAt = ev.completionDeadlineAtIso,
+                reason = ev.reason
             )
-        )
-        eventDao.insertEvidence(
-            EventEvidenceEntity(
-                eventId = eventId,
-                messageId = messageId,
-                relationType = if (existingEvent == null) "PRIMARY" else "CONTEXT"
-            )
-        )
+        }
+        val candidateEventId = UUID.randomUUID().toString()
+        val candidateRevision = 1
 
         val convMessages = notificationDao.getRecentMessagesForConversationSince(conv.id, activeSession.startAtMillis)
             .sortedBy { it.receivedAtMillis }
@@ -190,6 +173,15 @@ class MessageAnalysisPipeline(
                 receivedAtIso = OffsetDateTime.ofInstant(Instant.ofEpochMilli(msg.receivedAtMillis), zone).toString()
             )
         }
+        val triggerPlain = snippets.lastOrNull { it.messageId == messageId }?.content.orEmpty()
+        val preMatchedId = EventMatcher.resolveTargetEventId(
+            aiMatchedEventId = null,
+            messageContent = triggerPlain,
+            activeEvents = activeEventSummaries,
+            isFallback = true
+        )
+        val priorRisk = activeEventsInDb.firstOrNull { it.id == preMatchedId }
+            ?.let { runCatching { EventRisk.valueOf(it.risk) }.getOrNull() }
 
         val userProfile = settings.userProfileEncryptedJson
             .takeIf { it.isNotBlank() }
@@ -201,8 +193,8 @@ class MessageAnalysisPipeline(
         val request = EventAnalysisRequest(
             requestId = requestId,
             sessionId = activeSession.id,
-            eventId = eventId,
-            eventRevision = newRevision,
+            eventId = candidateEventId,
+            eventRevision = candidateRevision,
             currentTimeIso = OffsetDateTime.now(zone).toString(),
             zoneId = zone.id,
             restMode = mode,
@@ -212,7 +204,12 @@ class MessageAnalysisPipeline(
             appliedStrategy = resolvedPolicy.strategy,
             conversationLabel = conv.displayName,
             messages = snippets,
-            userProfile = userProfile
+            userProfile = userProfile,
+            activeEvents = activeEventSummaries,
+            isPrivateChat = conv.type == "PRIVATE",
+            watchIntent = settings.watchIntentText,
+            allowCloudAi = conv.id !in settings.aiBlockedConversationIds,
+            sensitivityPreset = settings.guardSensitivityPreset
         )
 
         val wakeConfig = if (mode == RestMode.NIGHT) {
@@ -231,65 +228,54 @@ class MessageAnalysisPipeline(
 
         val outcome = aggregationEngine.evaluate(
             request = request,
-            currentRevisionProvider = {
-                // Synchronous snapshot not ideal inside suspend lambda; re-read from DB via runBlocking or check after
-                newRevision
-            },
+            currentRevisionProvider = { candidateRevision },
             priorRisk = priorRisk,
             reliableNormalWakeAt = activeSession.plannedEndAtMillis?.let { Instant.ofEpochMilli(it) },
             wakeConfig = wakeConfig
         )
 
-        // Re-check latest revision in DB to guarantee stale AI responses never overwrite newer events
-        val latestEventInDb = eventDao.getEventById(eventId)
-        if (latestEventInDb != null && latestEventInDb.revision != newRevision) {
-            eventDao.insertDecisionLog(
-                DecisionLogEntity(
-                    id = UUID.randomUUID().toString(),
-                    requestId = requestId,
-                    sessionId = activeSession.id,
-                    eventId = eventId,
-                    eventRevision = newRevision,
-                    model = outcome.modelUsed,
-                    outcome = "STALE_DISCARDED",
-                    reason = "数据库事件版本已更新至 rev=${latestEventInDb.revision}，丢弃 rev=$newRevision 结果",
-                    validationStatus = "STALE_DISCARDED",
-                    action = "NONE",
-                    targetWakeAtMillis = null,
-                    createdAtMillis = System.currentTimeMillis()
-                )
-            )
-            return
-        }
-
         val d = outcome.decision
+        val matchedEventId = EventMatcher.resolveTargetEventId(
+            aiMatchedEventId = d.matchedEventId,
+            messageContent = triggerPlain,
+            activeEvents = activeEventSummaries,
+            isFallback = outcome.validationStatus != "VALID"
+        )
+        val matchedEntity = matchedEventId?.let { id ->
+            eventDao.getEventById(id) ?: activeEventsInDb.firstOrNull { it.id == id }
+        }
+        val finalEventId = matchedEntity?.id ?: candidateEventId
+        val finalRevision = (matchedEntity?.revision ?: 0) + 1
+        val resolvedTitle = d.eventTitle?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { "${conv.displayName} · $it" }
+            ?: matchedEntity?.title
+            ?: "${conv.displayName} · ${triggerMsg.senderLabel}"
+
         eventDao.upsertEvent(
             EventEntity(
-                id = eventId,
+                id = finalEventId,
                 sessionId = activeSession.id,
                 conversationId = conv.id,
-                title = "${conv.displayName} · ${triggerMsg.senderLabel}",
+                title = resolvedTitle,
                 status = d.eventStatus.name,
                 risk = d.risk.name,
                 urgency = d.urgency.name,
                 completionDeadlineAtIso = d.completionDeadlineAt,
                 interventionDeadlineAtIso = d.interventionDeadlineAt,
                 estimatedMaxMinutes = d.estimatedDurationMinutes?.max,
-                revision = newRevision,
+                revision = finalRevision,
                 requiresUser = d.requiresUser.name,
                 reason = d.reason,
                 updatedAtMillis = System.currentTimeMillis()
             )
         )
-        for (msg in convMessages) {
-            eventDao.insertEvidence(
-                EventEvidenceEntity(
-                    eventId = eventId,
-                    messageId = msg.id,
-                    relationType = if (msg.id == messageId) "PRIMARY" else "CONTEXT"
-                )
+        eventDao.insertEvidence(
+            EventEvidenceEntity(
+                eventId = finalEventId,
+                messageId = messageId,
+                relationType = if (matchedEntity == null) "PRIMARY" else "CONTEXT"
             )
-        }
+        )
 
         val wake = outcome.wakeResult
         val targetMillis = wake?.targetWakeAt?.toEpochMilli()
@@ -299,8 +285,8 @@ class MessageAnalysisPipeline(
                 id = UUID.randomUUID().toString(),
                 requestId = requestId,
                 sessionId = activeSession.id,
-                eventId = eventId,
-                eventRevision = newRevision,
+                eventId = finalEventId,
+                eventRevision = finalRevision,
                 model = outcome.modelUsed,
                 outcome = wake?.action?.name ?: "IGNORE_TO_SUMMARY",
                 reason = "${d.reason} | ${wake?.explanation.orEmpty()} | 策略:${resolvedPolicy.trace.lastOrNull().orEmpty()}",
@@ -315,12 +301,12 @@ class MessageAnalysisPipeline(
             onWakeActionReady?.invoke(
                 activeSession.id,
                 activeSession.guardMode,
-                eventId,
-                newRevision,
+                finalEventId,
+                finalRevision,
                 wake.action,
                 targetMillis,
                 latestSafeMillis,
-                "${conv.displayName} · ${triggerMsg.senderLabel}",
+                resolvedTitle,
                 d.reason
             )
         }
