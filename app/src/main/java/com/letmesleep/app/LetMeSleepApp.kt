@@ -16,6 +16,7 @@ class LetMeSleepApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         appScope.launch {
+            container.dataRetentionManager.purgeExpiredData()
             container.restSessionManager.reconcileOnStartupOrSystemChange()
         }
     }

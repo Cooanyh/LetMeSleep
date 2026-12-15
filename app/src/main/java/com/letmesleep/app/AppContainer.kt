@@ -14,6 +14,7 @@ import com.letmesleep.app.data.diagnostics.PermissionDiagnostics
 import com.letmesleep.app.data.dnd.AppOwnedDndController
 import com.letmesleep.app.data.notification.NotificationIngestor
 import com.letmesleep.app.data.notification.NotificationIngestorImpl
+import com.letmesleep.app.data.security.DataRetentionManager
 import com.letmesleep.app.data.security.LocalCipher
 import com.letmesleep.app.data.session.RestSessionManager
 import com.letmesleep.app.data.settings.AppSettingsRepository
@@ -27,6 +28,7 @@ class AppContainer(context: Context) {
     val database: LetMeSleepDatabase = LetMeSleepDatabase.build(appContext)
     val cipher = LocalCipher()
     val settingsRepository = AppSettingsRepository(appContext)
+    val dataRetentionManager = DataRetentionManager(database, settingsRepository)
     val listenerConnectionTracker = ListenerConnectionTracker()
     val permissionDiagnostics = PermissionDiagnostics(appContext, listenerConnectionTracker)
     val alarmSoundPlayer = AlarmSoundPlayer(appContext)
