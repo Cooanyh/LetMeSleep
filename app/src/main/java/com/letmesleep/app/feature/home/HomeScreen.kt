@@ -171,7 +171,7 @@ fun HomeScreen(
     LaunchedEffect(activeSession?.id) {
         while (true) {
             nowMillis = System.currentTimeMillis()
-            delay(if (activeSession != null) 1000L else 15_000L)
+            delay(if (activeSession != null) 1000L else 30_000L)
         }
     }
 
@@ -335,16 +335,21 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            val floatTransition = rememberInfiniteTransition(label = "cat_float")
-            val floatY by floatTransition.animateFloat(
-                initialValue = -2.5f,
-                targetValue = 2.5f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(2600, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "cat_float_y"
-            )
+            val floatY: Float = if (activeSession != null) {
+                val floatTransition = rememberInfiniteTransition(label = "cat_float")
+                val y by floatTransition.animateFloat(
+                    initialValue = -2.5f,
+                    targetValue = 2.5f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(2600, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "cat_float_y"
+                )
+                y
+            } else {
+                0f
+            }
             NocturneStaggerItem(index = 0) {
                 Row(
                     modifier = Modifier
@@ -657,8 +662,8 @@ fun HomeScreen(
                                         val step5 = (p * 18).roundToInt().coerceIn(1, 18)
                                         napDurationMin = step5 * 5
                                     }
-                                    persistPrefs()
-                                }
+                                },
+                                onDragFinished = { persistPrefs() }
                             )
                         }
 

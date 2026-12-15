@@ -83,12 +83,6 @@ import com.letmesleep.app.feature.settings.SettingsScreen
 import com.letmesleep.app.ui.components.NocturneAmbientBackdrop
 import com.letmesleep.app.ui.theme.IosPalette
 import com.letmesleep.app.ui.theme.LetMeSleepTheme
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -102,7 +96,6 @@ class MainActivity : ComponentActivity() {
             LetMeSleepTheme(darkTheme = true) {
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
                 var showDiagnostics by rememberSaveable { mutableStateOf(false) }
-                val hazeState = rememberHazeState()
 
                 val activeSession by app.container.database.restSessionDao()
                     .observeActiveSession()
@@ -134,9 +127,7 @@ class MainActivity : ComponentActivity() {
                         .background(IosPalette.ObsidianBase)
                 ) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .hazeSource(state = hazeState)
+                        modifier = Modifier.fillMaxSize()
                     ) {
                         NocturneAmbientBackdrop(
                             accentColor = backdropAccent,
@@ -203,7 +194,6 @@ class MainActivity : ComponentActivity() {
                     }
 
                     IosHazeFloatingTabBar(
-                        hazeState = hazeState,
                         selectedTab = selectedTab,
                         isGuardActive = activeSession != null,
                         hasCoverageGap = gaps.isNotEmpty(),
@@ -229,7 +219,6 @@ private data class NavTabItem(
 
 @Composable
 private fun IosHazeFloatingTabBar(
-    hazeState: HazeState,
     selectedTab: Int,
     isGuardActive: Boolean,
     hasCoverageGap: Boolean,
@@ -246,12 +235,6 @@ private fun IosHazeFloatingTabBar(
     )
 
     val shape = RoundedCornerShape(28.dp)
-    val glassStyle = HazeStyle(
-        backgroundColor = Color(0xFF101628),
-        tint = HazeTint(Color(0xFF101628).copy(alpha = 0.62f)),
-        blurRadius = 26.dp,
-        noiseFactor = 0.04f
-    )
     val topLitBorder = BorderStroke(
         width = 0.75.dp,
         brush = Brush.verticalGradient(
@@ -259,25 +242,29 @@ private fun IosHazeFloatingTabBar(
         )
     )
 
-    val infinite = rememberInfiniteTransition(label = "tab_pulse")
-    val pulseAlpha by infinite.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1100, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "tab_dot_pulse"
-    )
+    val pulseAlpha: Float = if (isGuardActive) {
+        val infinite = rememberInfiniteTransition(label = "tab_pulse")
+        val a by infinite.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1100, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "tab_dot_pulse"
+        )
+        a
+    } else {
+        0f
+    }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(66.dp)
-            .clip(shape)
-            .hazeEffect(state = hazeState, style = glassStyle),
+            .height(66.dp),
         shape = shape,
-        color = Color.Transparent,
+        color = Color(0xFF0E1426).copy(alpha = 0.92f),
+        shadowElevation = 12.dp,
         border = topLitBorder
     ) {
         BoxWithConstraints(
