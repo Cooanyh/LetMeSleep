@@ -9,69 +9,76 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-object LetMeSleepPalette {
-    val DeepSky = Color(0xFF070B14)
-    val Midnight = Color(0xFF0D1424)
-    val GlassSurface = Color(0xFF141D31)
-    val GlassSurfaceElevated = Color(0xFF1B2640)
-    val HairlineBorder = Color(0xFF283654)
-    val HairlineHighlight = Color(0x33FFFFFF)
+object IosPalette {
+    val Black = Color(0xFF000000)
+    val GroupedSurface = Color(0xFF1C1C1E)
+    val ElevatedSurface = Color(0xFF2C2C2E)
+    val SegmentedThumb = Color(0xFF3A3A3C)
+    val Separator = Color(0xFF38383A)
 
-    val MoonlightGold = Color(0xFFE8C57B)
-    val MoonlightGoldSoft = Color(0x26E8C57B)
-    val DawnTeal = Color(0xFF5EEAD4)
-    val DawnTealSoft = Color(0x265EEAD4)
+    val AccentBlue = Color(0xFF0A84FF)
+    val IceBlue = Color(0xFF38BDF8)
 
-    val TextPrimary = Color(0xFFF1F5F9)
-    val TextSecondary = Color(0xFF94A3B8)
-    val TextMuted = Color(0xFF64748B)
+    val LabelPrimary = Color(0xFFFFFFFF)
+    val LabelSecondary = Color(0xFF98989F)
+    val LabelTertiary = Color(0xFF636366)
 
-    val HealthyEmerald = Color(0xFF4ADE80)
-    val HealthyEmeraldSoft = Color(0x224ADE80)
-    val WarningAmber = Color(0xFFFBBF24)
-    val WarningAmberSoft = Color(0x22FBBF24)
-    val CoralError = Color(0xFFF87171)
-    val CoralErrorSoft = Color(0x24F87171)
+    val Green = Color(0xFF30D158)
+    val Amber = Color(0xFFFF9F0A)
+    val Red = Color(0xFFFF453A)
 
     val WeChatGreen = Color(0xFF07C160)
     val QqBlue = Color(0xFF12B7F5)
 }
 
-private val NocturneColorScheme = darkColorScheme(
-    primary = LetMeSleepPalette.MoonlightGold,
-    onPrimary = Color(0xFF1A1407),
-    primaryContainer = LetMeSleepPalette.GlassSurfaceElevated,
-    onPrimaryContainer = LetMeSleepPalette.MoonlightGold,
-    secondary = LetMeSleepPalette.DawnTeal,
-    onSecondary = Color(0xFF05201C),
-    secondaryContainer = LetMeSleepPalette.GlassSurfaceElevated,
-    onSecondaryContainer = LetMeSleepPalette.DawnTeal,
-    background = LetMeSleepPalette.DeepSky,
-    onBackground = LetMeSleepPalette.TextPrimary,
-    surface = LetMeSleepPalette.GlassSurface,
-    onSurface = LetMeSleepPalette.TextPrimary,
-    surfaceVariant = LetMeSleepPalette.GlassSurfaceElevated,
-    onSurfaceVariant = LetMeSleepPalette.TextSecondary,
-    outline = LetMeSleepPalette.HairlineBorder,
-    error = LetMeSleepPalette.CoralError,
-    onError = Color(0xFF2B0909),
-    errorContainer = Color(0xFF3A1820),
-    onErrorContainer = Color(0xFFFECACA)
+private val IosDarkScheme = darkColorScheme(
+    primary = IosPalette.AccentBlue,
+    onPrimary = Color.White,
+    primaryContainer = IosPalette.ElevatedSurface,
+    onPrimaryContainer = IosPalette.AccentBlue,
+    secondary = IosPalette.IceBlue,
+    onSecondary = Color.Black,
+    secondaryContainer = IosPalette.ElevatedSurface,
+    onSecondaryContainer = IosPalette.IceBlue,
+    background = IosPalette.Black,
+    onBackground = IosPalette.LabelPrimary,
+    surface = IosPalette.GroupedSurface,
+    onSurface = IosPalette.LabelPrimary,
+    surfaceVariant = IosPalette.ElevatedSurface,
+    onSurfaceVariant = IosPalette.LabelSecondary,
+    outline = IosPalette.Separator,
+    error = IosPalette.Red,
+    onError = Color.White,
+    errorContainer = Color(0xFF3A1618),
+    onErrorContainer = Color(0xFFFFB4AB)
 )
 
 val LetMeSleepTypography = Typography(
-    displaySmall = TextStyle(
-        fontSize = 36.sp,
-        lineHeight = 42.sp,
+    displayLarge = TextStyle(
+        fontSize = 54.sp,
+        lineHeight = 60.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.5).sp,
+        letterSpacing = (-1.2).sp,
         fontFeatureSettings = "tnum"
+    ),
+    displaySmall = TextStyle(
+        fontSize = 42.sp,
+        lineHeight = 48.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.8).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    headlineMedium = TextStyle(
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.4).sp
     ),
     headlineSmall = TextStyle(
         fontSize = 22.sp,
         lineHeight = 28.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.2).sp
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.3).sp
     ),
     titleMedium = TextStyle(
         fontSize = 16.sp,
@@ -80,11 +87,11 @@ val LetMeSleepTypography = Typography(
     ),
     titleSmall = TextStyle(
         fontSize = 14.sp,
-        lineHeight = 20.sp,
-        fontWeight = FontWeight.Medium
+        lineHeight = 19.sp,
+        fontWeight = FontWeight.SemiBold
     ),
     bodyLarge = TextStyle(
-        fontSize = 15.sp,
+        fontSize = 16.sp,
         lineHeight = 22.sp,
         fontWeight = FontWeight.Normal
     ),
@@ -95,12 +102,12 @@ val LetMeSleepTypography = Typography(
     ),
     bodySmall = TextStyle(
         fontSize = 12.sp,
-        lineHeight = 17.sp,
+        lineHeight = 16.sp,
         fontWeight = FontWeight.Normal
     ),
     labelLarge = TextStyle(
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
         fontWeight = FontWeight.SemiBold
     ),
     labelMedium = TextStyle(
@@ -121,7 +128,7 @@ fun LetMeSleepTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = NocturneColorScheme,
+        colorScheme = IosDarkScheme,
         typography = LetMeSleepTypography,
         content = content
     )

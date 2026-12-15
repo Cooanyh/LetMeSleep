@@ -48,9 +48,14 @@ import com.letmesleep.app.feature.inbox.InboxScreen
 import com.letmesleep.app.feature.policy.PolicyScreen
 import com.letmesleep.app.feature.report.BriefingScreen
 import com.letmesleep.app.feature.settings.SettingsScreen
-import com.letmesleep.app.ui.components.TwilightBackground
-import com.letmesleep.app.ui.theme.LetMeSleepPalette
+import com.letmesleep.app.ui.theme.IosPalette
 import com.letmesleep.app.ui.theme.LetMeSleepTheme
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
+import dev.chrisbanes.haze.materials.HazeMaterials
+import dev.chrisbanes.haze.rememberHazeState
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,16 +69,22 @@ class MainActivity : ComponentActivity() {
             LetMeSleepTheme(darkTheme = true) {
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
                 var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+                val hazeState = rememberHazeState()
 
-                TwilightBackground {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(IosPalette.Black)
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .hazeSource(state = hazeState)
                             .statusBarsPadding()
                     ) {
                         val contentModifier = Modifier
                             .fillMaxSize()
-                            .padding(bottom = 84.dp)
+                            .padding(bottom = 86.dp)
 
                         when (selectedTab) {
                             0 -> if (showDiagnostics) {
@@ -94,19 +105,20 @@ class MainActivity : ComponentActivity() {
                             3 -> BriefingScreen(app.container, contentModifier)
                             4 -> SettingsScreen(app.container, contentModifier)
                         }
-
-                        FloatingNavBar(
-                            selectedTab = selectedTab,
-                            onSelectTab = { idx ->
-                                selectedTab = idx
-                                if (idx != 0) showDiagnostics = false
-                            },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                        )
                     }
+
+                    IosHazeFloatingTabBar(
+                        hazeState = hazeState,
+                        selectedTab = selectedTab,
+                        onSelectTab = { idx ->
+                            selectedTab = idx
+                            if (idx != 0) showDiagnostics = false
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
                 }
             }
         }
@@ -118,8 +130,10 @@ private data class NavTabItem(
     val icon: ImageVector
 )
 
+@OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
-private fun FloatingNavBar(
+private fun IosHazeFloatingTabBar(
+    hazeState: HazeState,
     selectedTab: Int,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier
@@ -132,32 +146,34 @@ private fun FloatingNavBar(
         NavTabItem("设置", Icons.Default.Settings)
     )
 
+    val shape = RoundedCornerShape(28.dp)
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        color = LetMeSleepPalette.GlassSurface.copy(alpha = 0.94f),
-        border = BorderStroke(1.dp, LetMeSleepPalette.HairlineBorder),
-        shadowElevation = 12.dp
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .hazeEffect(state = hazeState, style = HazeMaterials.ultraThin()),
+        shape = shape,
+        color = Color.Transparent,
+        border = BorderStroke(0.5.dp, IosPalette.Separator)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
             tabs.forEachIndexed { index, tab ->
                 val selected = index == selectedTab
-                val pillBg = if (selected) LetMeSleepPalette.MoonlightGoldSoft else Color.Transparent
-                val tint = if (selected) LetMeSleepPalette.MoonlightGold else LetMeSleepPalette.TextSecondary
+                val tint = if (selected) IosPalette.AccentBlue else IosPalette.LabelSecondary
 
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(22.dp))
-                        .background(pillBg)
+                        .background(if (selected) IosPalette.AccentBlue.copy(alpha = 0.14f) else Color.Transparent)
                         .clickable { onSelectTab(index) }
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {

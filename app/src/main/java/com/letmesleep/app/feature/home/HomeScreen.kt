@@ -1,6 +1,5 @@
 package com.letmesleep.app.feature.home
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,30 +9,31 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.WbTwilight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.Icon
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -49,18 +49,21 @@ import androidx.compose.ui.unit.dp
 import com.letmesleep.app.AppContainer
 import com.letmesleep.app.domain.policy.RestMode
 import com.letmesleep.app.domain.session.GuardMode
-import com.letmesleep.app.ui.components.AmbientRestOrb
-import com.letmesleep.app.ui.components.GlassCard
-import com.letmesleep.app.ui.components.PillTone
-import com.letmesleep.app.ui.components.SegmentedPillSelector
-import com.letmesleep.app.ui.components.StatusPill
-import com.letmesleep.app.ui.theme.LetMeSleepPalette
+import com.letmesleep.app.ui.components.CompactStatusBadge
+import com.letmesleep.app.ui.components.IosGroupedSection
+import com.letmesleep.app.ui.components.IosInsetDivider
+import com.letmesleep.app.ui.components.IosSegmentedControl
+import com.letmesleep.app.ui.components.IosSettingsRow
+import com.letmesleep.app.ui.components.PrecisionSleepDial
+import com.letmesleep.app.ui.theme.IosPalette
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     container: AppContainer,
@@ -84,42 +87,163 @@ fun HomeScreen(
     var nightManualEnd by remember { mutableStateOf(false) }
 
     var napDurationMin by remember { mutableIntStateOf(30) }
-    var customNapInput by remember { mutableStateOf("") }
+    var showTimeSheet by remember { mutableStateOf(false) }
+    var showNapSheet by remember { mutableStateOf(false) }
     var actionFeedback by remember { mutableStateOf("") }
 
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
     val clockFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
-    val isNightActive = if (activeSession != null) activeSession!!.mode == RestMode.NIGHT.name else selectedMode == RestMode.NIGHT
-    val activeAccent = if (isNightActive) LetMeSleepPalette.MoonlightGold else LetMeSleepPalette.DawnTeal
+    if (showTimeSheet) {
+        val pickerState = rememberTimePickerState(
+            initialHour = nightWakeHour,
+            initialMinute = nightWakeMinute,
+            is24Hour = true
+        )
+        ModalBottomSheet(
+            onDismissRequest = { showTimeSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = IosPalette.GroupedSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("设定起床时间", style = MaterialTheme.typography.titleMedium)
+                Spacer(modifier = Modifier.height(16.dp))
+                TimePicker(state = pickerState)
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        onClick = {
+                            nightManualEnd = true
+                            showTimeSheet = false
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("改为自然醒", color = IosPalette.LabelSecondary)
+                    }
+                    Button(
+                        onClick = {
+                            nightWakeHour = pickerState.hour
+                            nightWakeMinute = pickerState.minute
+                            nightManualEnd = false
+                            showTimeSheet = false
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("确定")
+                    }
+                }
+                Spacer(modifier = Modifier.height(20.dp))
+            }
+        }
+    }
+
+    if (showNapSheet) {
+        var customText by remember { mutableStateOf(napDurationMin.toString()) }
+        ModalBottomSheet(
+            onDismissRequest = { showNapSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = IosPalette.GroupedSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("选择小憩时长", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(15, 20, 30).forEach { mins ->
+                        Button(
+                            onClick = {
+                                napDurationMin = mins
+                                showNapSheet = false
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (napDurationMin == mins) IosPalette.AccentBlue else IosPalette.ElevatedSurface
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("${mins} 分钟")
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(45, 60, 90).forEach { mins ->
+                        Button(
+                            onClick = {
+                                napDurationMin = mins
+                                showNapSheet = false
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (napDurationMin == mins) IosPalette.AccentBlue else IosPalette.ElevatedSurface
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("${mins} 分钟")
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = customText,
+                    onValueChange = { customText = it.filter(Char::isDigit) },
+                    label = { Text("自定义时长（分钟，1-360）") },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                Button(
+                    onClick = {
+                        napDurationMin = (customText.toIntOrNull() ?: napDurationMin).coerceIn(1, 360)
+                        showNapSheet = false
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("确定")
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text(
-                        text = "我要睡觉",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = LetMeSleepPalette.TextPrimary
-                    )
-                    Text(
-                        text = "你负责休息，我负责留意世界",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = LetMeSleepPalette.TextSecondary
-                    )
+                    Text("我要睡觉", style = MaterialTheme.typography.headlineMedium, color = IosPalette.LabelPrimary)
+                    Text("你负责休息，我负责留意世界", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
                 }
-                StatusPill(
-                    text = if (health.canStartRealGuard) "系统健康" else "诊断权限",
+                CompactStatusBadge(
+                    text = if (health.canStartRealGuard) "系统就绪" else "需授权(${health.blockingReasons.size})",
                     icon = if (health.canStartRealGuard) Icons.Default.CheckCircle else Icons.Default.Warning,
-                    tone = if (health.canStartRealGuard) PillTone.HEALTHY else PillTone.WARNING,
+                    color = if (health.canStartRealGuard) IosPalette.Green else IosPalette.Amber,
                     onClick = onOpenDiagnostics
                 )
             }
@@ -128,419 +252,240 @@ fun HomeScreen(
         if (activeSession != null) {
             val session = activeSession!!
             val isReal = session.guardMode == GuardMode.REAL.name
-            val primaryDisplay = session.plannedEndAtMillis?.let { clockFmt.format(Date(it)) } ?: "手动结束"
-            val secondaryDisplay = if (session.plannedEndAtMillis != null) {
-                "${if (session.mode == "NIGHT") "夜间睡眠" else "短时小憩"} · 预计结束时间"
-            } else {
-                "夜间值守中 · 已设安全上限"
+            val endLabel = session.plannedEndAtMillis?.let { clockFmt.format(Date(it)) } ?: "自然醒"
+            val modeTitle = if (session.mode == RestMode.NIGHT.name) "夜间值守中" else "小憩值守中"
+
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    PrecisionSleepDial(
+                        progress = 0.72f,
+                        primaryLabel = endLabel,
+                        secondaryLabel = "$modeTitle · ${if (isReal) "真实值守" else "影子模式"}",
+                        accentColor = if (isReal) IosPalette.Green else IosPalette.IceBlue,
+                        interactive = false
+                    )
+                }
             }
 
             item {
-                GlassCard(borderColor = activeAccent.copy(alpha = 0.45f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StatusPill(
-                            text = if (isReal) "真实值守中" else "影子模式值守中",
-                            icon = if (isReal) Icons.Default.Shield else Icons.Default.Visibility,
-                            tone = if (isReal) PillTone.HEALTHY else PillTone.INFO
-                        )
-                        StatusPill(
-                            text = session.state,
-                            icon = Icons.Default.NightsStay,
-                            tone = PillTone.NEUTRAL
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    AmbientRestOrb(
-                        isNight = session.mode == RestMode.NIGHT.name,
-                        isActive = true,
-                        primaryText = primaryDisplay,
-                        secondaryText = secondaryDisplay
+                IosGroupedSection(header = "会话状态") {
+                    IosSettingsRow(
+                        icon = Icons.Default.Bedtime,
+                        iconTint = IosPalette.AccentBlue,
+                        title = "开始时间",
+                        valueText = clockFmt.format(Date(session.startAtMillis))
                     )
+                    IosInsetDivider()
+                    IosSettingsRow(
+                        icon = Icons.Default.Alarm,
+                        iconTint = IosPalette.Amber,
+                        title = "待执行唤醒计划",
+                        valueText = "${activePlans.size} 个"
+                    )
+                    IosInsetDivider()
+                    IosSettingsRow(
+                        icon = Icons.Default.Shield,
+                        iconTint = if (isReal) IosPalette.Green else IosPalette.LabelTertiary,
+                        title = "应用自有勿扰规则",
+                        valueText = dndRuleStatus.name
+                    )
+                }
+            }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+            item {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            container.restSessionManager.endActiveSession()
+                            actionFeedback = "已结束本次休息并生成简报"
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = IosPalette.Red),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                ) {
+                    Text("结束休息并生成简报", style = MaterialTheme.typography.labelLarge)
+                }
+            }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        MetricTile(label = "开始时间", value = clockFmt.format(Date(session.startAtMillis)))
-                        MetricTile(label = "待响闹钟", value = "${activePlans.size} 个")
-                        MetricTile(label = "自有勿扰", value = dndRuleStatus.name)
-                    }
-
-                    Spacer(modifier = Modifier.height(18.dp))
-
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                container.restSessionManager.endActiveSession()
-                                actionFeedback = "会话已结束，已撤销待执行闹钟与本应用勿扰规则。"
-                            }
-                        },
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = LetMeSleepPalette.CoralError,
-                            contentColor = Color(0xFF1F0606)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                    ) {
-                        Text("结束休息并生成简报", style = MaterialTheme.typography.labelLarge)
+            if (activePlans.isNotEmpty()) {
+                item {
+                    IosGroupedSection(header = "待唤醒计划") {
+                        activePlans.forEachIndexed { idx, plan ->
+                            if (idx > 0) IosInsetDivider(startPaddingDp = 16)
+                            IosSettingsRow(
+                                title = plan.title,
+                                subtitle = plan.reason,
+                                valueText = timeFmt.format(Date(plan.targetAtMillis)),
+                                valueColor = IosPalette.AccentBlue
+                            )
+                        }
                     }
                 }
             }
         } else {
-            val effectiveNapMin = customNapInput.toIntOrNull()?.coerceIn(1, 360) ?: napDurationMin
-            val heroPrimary = when {
-                selectedMode == RestMode.NIGHT && !nightManualEnd -> "%02d:%02d".format(nightWakeHour, nightWakeMinute)
-                selectedMode == RestMode.NIGHT && nightManualEnd -> "自然醒"
-                else -> "${effectiveNapMin} 分钟"
+            item {
+                IosSegmentedControl(
+                    options = listOf("夜间睡眠", "短时小憩"),
+                    selectedIndex = if (selectedMode == RestMode.NIGHT) 0 else 1,
+                    onSelect = { idx ->
+                        selectedMode = if (idx == 0) RestMode.NIGHT else RestMode.NAP
+                    }
+                )
             }
-            val heroSecondary = when {
-                selectedMode == RestMode.NIGHT && !nightManualEnd -> "计划起床时间 · 夜间深度值守"
-                selectedMode == RestMode.NIGHT && nightManualEnd -> "手动结束 · 含最长安全保护"
-                else -> "短时小憩 · 独立阈值与缓冲"
+
+            val dialProgress = if (selectedMode == RestMode.NIGHT) {
+                if (nightManualEnd) 1f else ((nightWakeHour * 60 + nightWakeMinute) % (12 * 60)) / (12f * 60f)
+            } else {
+                (napDurationMin.coerceIn(5, 90) / 90f)
+            }
+
+            val dialPrimary = if (selectedMode == RestMode.NIGHT) {
+                if (nightManualEnd) "自然醒" else "%02d:%02d".format(nightWakeHour, nightWakeMinute)
+            } else {
+                "${napDurationMin} 分钟"
+            }
+
+            val dialSecondary = if (selectedMode == RestMode.NIGHT) {
+                if (nightManualEnd) "点击设定起床时间" else "拖动刻度或点击微调"
+            } else {
+                "拖动表盘或点击自选时长"
             }
 
             item {
-                GlassCard(borderColor = activeAccent.copy(alpha = 0.3f)) {
-                    SegmentedPillSelector(
-                        options = listOf("夜间睡眠", "短时小憩"),
-                        selectedIndex = if (selectedMode == RestMode.NIGHT) 0 else 1,
-                        accentColor = activeAccent,
-                        onSelect = { idx ->
-                            selectedMode = if (idx == 0) RestMode.NIGHT else RestMode.NAP
-                        }
-                    )
-
-                    Spacer(modifier = Modifier.height(18.dp))
-
-                    AmbientRestOrb(
-                        isNight = selectedMode == RestMode.NIGHT,
-                        isActive = false,
-                        primaryText = heroPrimary,
-                        secondaryText = heroSecondary
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    if (selectedMode == RestMode.NIGHT) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilterChip(
-                                selected = !nightManualEnd,
-                                onClick = { nightManualEnd = false },
-                                label = { Text("指定起床") },
-                                modifier = Modifier.weight(1f),
-                                colors = chipColors(activeAccent)
-                            )
-                            FilterChip(
-                                selected = nightManualEnd,
-                                onClick = { nightManualEnd = true },
-                                label = { Text("自然醒(含上限)") },
-                                modifier = Modifier.weight(1f),
-                                colors = chipColors(activeAccent)
-                            )
-                        }
-
-                        if (!nightManualEnd) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(6 to 30, 7 to 0, 7 to 30, 8 to 0).forEach { (h, m) ->
-                                    val chosen = nightWakeHour == h && nightWakeMinute == m
-                                    FilterChip(
-                                        selected = chosen,
-                                        onClick = {
-                                            nightWakeHour = h
-                                            nightWakeMinute = m
-                                        },
-                                        label = { Text("%02d:%02d".format(h, m)) },
-                                        modifier = Modifier.weight(1f),
-                                        colors = chipColors(activeAccent)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = { nightWakeHour = (nightWakeHour + 1) % 24 },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(50)
-                                ) {
-                                    Text("+1 小时")
-                                }
-                                OutlinedButton(
-                                    onClick = { nightWakeMinute = (nightWakeMinute + 15) % 60 },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(50)
-                                ) {
-                                    Text("+15 分钟")
-                                }
-                            }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(15, 20, 30, 45).forEach { mins ->
-                                FilterChip(
-                                    selected = napDurationMin == mins && customNapInput.isBlank(),
-                                    onClick = {
-                                        napDurationMin = mins
-                                        customNapInput = ""
-                                    },
-                                    label = { Text("${mins}m") },
-                                    modifier = Modifier.weight(1f),
-                                    colors = chipColors(activeAccent)
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(60, 90).forEach { mins ->
-                                FilterChip(
-                                    selected = napDurationMin == mins && customNapInput.isBlank(),
-                                    onClick = {
-                                        napDurationMin = mins
-                                        customNapInput = ""
-                                    },
-                                    label = { Text("${mins}m") },
-                                    modifier = Modifier.weight(1f),
-                                    colors = chipColors(activeAccent)
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = customNapInput,
-                            onValueChange = { customNapInput = it.filter(Char::isDigit) },
-                            label = { Text("自定义小憩时长（分钟，可选）") },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Text(
-                        text = "值守模式",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = LetMeSleepPalette.TextSecondary
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = selectedGuard == GuardMode.SHADOW,
-                            onClick = { selectedGuard = GuardMode.SHADOW },
-                            leadingIcon = {
-                                Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text("影子模式") },
-                            modifier = Modifier.weight(1f),
-                            colors = chipColors(activeAccent)
-                        )
-                        FilterChip(
-                            selected = selectedGuard == GuardMode.REAL,
-                            enabled = health.canStartRealGuard,
-                            onClick = { selectedGuard = GuardMode.REAL },
-                            leadingIcon = {
-                                Icon(
-                                    if (health.canStartRealGuard) Icons.Default.Shield else Icons.Default.Lock,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = { Text("真实值守") },
-                            modifier = Modifier.weight(1f),
-                            colors = chipColors(activeAccent)
-                        )
-                    }
-
-                    if (!health.canStartRealGuard) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = LetMeSleepPalette.WarningAmberSoft,
-                            border = BorderStroke(1.dp, LetMeSleepPalette.WarningAmber.copy(alpha = 0.35f)),
-                            onClick = onOpenDiagnostics
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Warning,
-                                    contentDescription = "真实值守未就绪",
-                                    tint = LetMeSleepPalette.WarningAmber,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "未满足真实值守权限，当前仅开放影子模式。点此进入诊断授权 →",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LetMeSleepPalette.WarningAmber
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                val plannedEnd = when (selectedMode) {
-                                    RestMode.NIGHT -> {
-                                        if (nightManualEnd) null else nextOccurrenceMillis(nightWakeHour, nightWakeMinute)
-                                    }
-                                    RestMode.NAP -> {
-                                        val mins = (customNapInput.toIntOrNull() ?: napDurationMin).coerceIn(1, 360)
-                                        System.currentTimeMillis() + mins * 60_000L
-                                    }
-                                }
-                                val res = container.restSessionManager.startSession(
-                                    mode = selectedMode,
-                                    requestedGuardMode = selectedGuard,
-                                    plannedEndAtMillis = plannedEnd
-                                )
-                                actionFeedback = res.fold(
-                                    onSuccess = { "已启动 ${if (it.mode == "NIGHT") "夜间睡眠" else "小憩"} (${it.guardMode}) 会话" },
-                                    onFailure = { "启动失败: ${it.message}" }
-                                )
-                            }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    PrecisionSleepDial(
+                        progress = dialProgress,
+                        primaryLabel = dialPrimary,
+                        secondaryLabel = dialSecondary,
+                        tickCount = if (selectedMode == RestMode.NIGHT) 48 else 36,
+                        accentColor = if (selectedMode == RestMode.NIGHT) IosPalette.AccentBlue else IosPalette.IceBlue,
+                        interactive = true,
+                        onTapCenter = {
+                            if (selectedMode == RestMode.NIGHT) showTimeSheet = true else showNapSheet = true
                         },
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = activeAccent,
-                            contentColor = Color(0xFF0A0F1A)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                    ) {
-                        Text(
-                            text = if (selectedGuard == GuardMode.REAL) "开启真实值守" else "开启影子值守",
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                        onDragProgress = { p ->
+                            if (selectedMode == RestMode.NIGHT) {
+                                nightManualEnd = false
+                                val total15MinSteps = (p * 48).roundToInt().coerceIn(0, 47)
+                                val minsFromMidnight = total15MinSteps * 15
+                                // Map 0..12h dial to 04:00..16:00 or 00:00..12:00 cleanly
+                                nightWakeHour = (minsFromMidnight / 60) % 12
+                                if (nightWakeHour < 4) nightWakeHour += 12
+                                nightWakeMinute = minsFromMidnight % 60
+                            } else {
+                                val step5 = (p * 18).roundToInt().coerceIn(1, 18)
+                                napDurationMin = step5 * 5
+                            }
+                        }
+                    )
+                }
+            }
+
+            item {
+                IosGroupedSection(
+                    header = "值守配置",
+                    footer = if (!health.canStartRealGuard) {
+                        "真实值守需要通知访问、精确闹钟与勿扰策略权限；未就绪前仅开放影子模式，不自动静音。"
+                    } else {
+                        null
                     }
+                ) {
+                    IosSettingsRow(
+                        icon = if (selectedMode == RestMode.NIGHT) Icons.Default.Bedtime else Icons.Default.WbTwilight,
+                        iconTint = IosPalette.AccentBlue,
+                        title = if (selectedMode == RestMode.NIGHT) "结束方式" else "小憩时长",
+                        valueText = dialPrimary,
+                        showChevron = true,
+                        onClick = {
+                            if (selectedMode == RestMode.NIGHT) showTimeSheet = true else showNapSheet = true
+                        }
+                    )
+                    IosInsetDivider()
+                    IosSettingsRow(
+                        icon = if (selectedGuard == GuardMode.REAL) Icons.Default.Shield else Icons.Default.Visibility,
+                        iconTint = if (selectedGuard == GuardMode.REAL) IosPalette.Green else IosPalette.Amber,
+                        title = "真实值守 (DND + 响铃)",
+                        subtitle = if (health.canStartRealGuard) "关闭则以影子模式仅记录模拟决策" else "权限未就绪，点击下方系统能力授权",
+                        trailing = {
+                            Switch(
+                                checked = selectedGuard == GuardMode.REAL,
+                                enabled = health.canStartRealGuard,
+                                onCheckedChange = { checked ->
+                                    selectedGuard = if (checked) GuardMode.REAL else GuardMode.SHADOW
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = IosPalette.Green
+                                )
+                            )
+                        }
+                    )
+                    IosInsetDivider()
+                    IosSettingsRow(
+                        icon = if (health.canStartRealGuard) Icons.Default.CheckCircle else Icons.Default.Lock,
+                        iconTint = if (health.canStartRealGuard) IosPalette.Green else IosPalette.Amber,
+                        title = "系统能力与权限诊断",
+                        valueText = if (health.canStartRealGuard) "已就绪" else "还差 ${health.blockingReasons.size} 项",
+                        valueColor = if (health.canStartRealGuard) IosPalette.Green else IosPalette.Amber,
+                        showChevron = true,
+                        onClick = onOpenDiagnostics
+                    )
+                }
+            }
+
+            item {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val plannedEnd = when (selectedMode) {
+                                RestMode.NIGHT -> if (nightManualEnd) null else nextOccurrenceMillis(nightWakeHour, nightWakeMinute)
+                                RestMode.NAP -> System.currentTimeMillis() + napDurationMin * 60_000L
+                            }
+                            val res = container.restSessionManager.startSession(
+                                mode = selectedMode,
+                                requestedGuardMode = selectedGuard,
+                                plannedEndAtMillis = plannedEnd
+                            )
+                            actionFeedback = res.fold(
+                                onSuccess = { "已启动${if (it.mode == "NIGHT") "夜间" else "小憩"}（${it.guardMode}）会话" },
+                                onFailure = { "启动失败: ${it.message}" }
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = IosPalette.AccentBlue),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                ) {
+                    Text(
+                        text = if (selectedGuard == GuardMode.REAL) "开始真实值守" else "开始影子值守",
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
             }
         }
 
         if (actionFeedback.isNotEmpty()) {
             item {
-                StatusPill(
+                CompactStatusBadge(
                     text = actionFeedback,
                     icon = Icons.Default.NotificationsActive,
-                    tone = PillTone.INFO
+                    color = IosPalette.IceBlue
                 )
-            }
-        }
-
-        if (activePlans.isNotEmpty()) {
-            item {
-                Text(
-                    text = "待执行唤醒计划 (${activePlans.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = LetMeSleepPalette.TextPrimary
-                )
-            }
-            items(activePlans, key = { it.id }) { plan ->
-                GlassCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                Icons.Default.Alarm,
-                                contentDescription = null,
-                                tint = activeAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = plan.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = LetMeSleepPalette.TextPrimary
-                            )
-                        }
-                        Text(
-                            text = timeFmt.format(Date(plan.targetAtMillis)),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = activeAccent
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = plan.reason,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = LetMeSleepPalette.TextSecondary
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "${plan.planType} · rev=${plan.revision} · ${plan.state}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = LetMeSleepPalette.TextMuted
-                    )
-                }
             }
         }
     }
 }
-
-@Composable
-private fun MetricTile(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall,
-            color = LetMeSleepPalette.TextPrimary
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = LetMeSleepPalette.TextMuted
-        )
-    }
-}
-
-@Composable
-private fun chipColors(accent: Color) = FilterChipDefaults.filterChipColors(
-    selectedContainerColor = accent.copy(alpha = 0.22f),
-    selectedLabelColor = accent,
-    selectedLeadingIconColor = accent,
-    containerColor = LetMeSleepPalette.DeepSky.copy(alpha = 0.6f),
-    labelColor = LetMeSleepPalette.TextSecondary
-)
 
 private fun nextOccurrenceMillis(hour: Int, minute: Int): Long {
     val now = Calendar.getInstance()

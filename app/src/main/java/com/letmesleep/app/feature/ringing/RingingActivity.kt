@@ -7,13 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,9 +24,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,15 +35,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.letmesleep.app.LetMeSleepApp
-import com.letmesleep.app.ui.components.GlassCard
-import com.letmesleep.app.ui.components.PillTone
-import com.letmesleep.app.ui.components.StatusPill
-import com.letmesleep.app.ui.components.TwilightBackground
-import com.letmesleep.app.ui.theme.LetMeSleepPalette
+import com.letmesleep.app.ui.components.CompactStatusBadge
+import com.letmesleep.app.ui.components.IosGroupedSection
+import com.letmesleep.app.ui.components.IosSettingsRow
+import com.letmesleep.app.ui.theme.IosPalette
 import com.letmesleep.app.ui.theme.LetMeSleepTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -94,92 +82,57 @@ class RingingActivity : ComponentActivity() {
                 }
             }
 
-            val infinite = rememberInfiniteTransition(label = "alarm_ring")
-            val pulse by infinite.animateFloat(
-                initialValue = 0.78f,
-                targetValue = 1.15f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(1400, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "ring_pulse"
-            )
-
             LetMeSleepTheme {
-                TwilightBackground(accentColor = LetMeSleepPalette.CoralError) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(IosPalette.Black)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 28.dp)
+                ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 24.dp, vertical = 28.dp),
+                        modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        StatusPill(
+                        CompactStatusBadge(
                             text = if (isTest) "T0 测试闹钟" else "安全唤醒提醒",
                             icon = Icons.Default.NotificationsActive,
-                            tone = PillTone.ERROR
+                            color = IosPalette.Red
                         )
 
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                modifier = Modifier.size(150.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    drawCircle(
-                                        color = LetMeSleepPalette.CoralError.copy(alpha = 0.22f),
-                                        radius = (size.minDimension * 0.44f) * pulse
-                                    )
-                                    drawCircle(
-                                        color = LetMeSleepPalette.MoonlightGold.copy(alpha = 0.65f),
-                                        radius = (size.minDimension * 0.34f) * pulse,
-                                        style = Stroke(width = 2.5.dp.toPx())
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Default.NotificationsActive,
-                                    contentDescription = "响铃中",
-                                    tint = LetMeSleepPalette.MoonlightGold,
-                                    modifier = Modifier.size(44.dp)
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
                             Text(
                                 text = clockFmt.format(Date(nowMillis)),
-                                style = MaterialTheme.typography.displaySmall,
-                                color = LetMeSleepPalette.TextPrimary
+                                style = MaterialTheme.typography.displayLarge,
+                                color = IosPalette.LabelPrimary
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = title,
                                 style = MaterialTheme.typography.headlineSmall,
-                                color = LetMeSleepPalette.MoonlightGold
+                                color = IosPalette.AccentBlue
                             )
                         }
 
-                        GlassCard(borderColor = LetMeSleepPalette.CoralError.copy(alpha = 0.35f)) {
-                            Text(
-                                text = reason,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = LetMeSleepPalette.TextPrimary
+                        IosGroupedSection {
+                            IosSettingsRow(
+                                title = "唤醒原因",
+                                subtitle = reason
                             )
                             if (latestSafeMillis > 0L) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                StatusPill(
-                                    text = "最晚安全时间 ${timeFmt.format(Date(latestSafeMillis))} · 重复 $repeatCount/$MAX_SNOOZE_COUNT",
+                                IosSettingsRow(
                                     icon = Icons.Default.Schedule,
-                                    tone = PillTone.WARNING
+                                    iconTint = IosPalette.Amber,
+                                    title = "最晚安全时间",
+                                    valueText = "${timeFmt.format(Date(latestSafeMillis))} ($repeatCount/$MAX_SNOOZE_COUNT)"
                                 )
                             }
                             if (snoozeMessage.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = snoozeMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LetMeSleepPalette.CoralError
+                                IosSettingsRow(
+                                    title = snoozeMessage,
+                                    valueColor = IosPalette.Red
                                 )
                             }
                         }
@@ -204,22 +157,23 @@ class RingingActivity : ComponentActivity() {
                                         finish()
                                     }
                                 },
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = IosPalette.Red),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(54.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = LetMeSleepPalette.CoralError,
-                                    contentColor = Color(0xFF1F0606)
-                                )
+                                    .height(54.dp)
                             ) {
                                 Text("停止并确认", style = MaterialTheme.typography.labelLarge)
                             }
 
                             if (!isTest && planId != null) {
-                                OutlinedButton(
+                                Button(
                                     enabled = canSnooze,
-                                    shape = RoundedCornerShape(50),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = IosPalette.ElevatedSurface,
+                                        contentColor = IosPalette.LabelPrimary
+                                    ),
                                     onClick = {
                                         scope.launch {
                                             val now = System.currentTimeMillis()
@@ -247,7 +201,7 @@ class RingingActivity : ComponentActivity() {
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(48.dp)
+                                        .height(50.dp)
                                 ) {
                                     Text(if (canSnooze) "稍后提醒（不超过最晚安全时间）" else "不可再延迟（已达上限或最晚时间）")
                                 }

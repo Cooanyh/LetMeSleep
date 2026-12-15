@@ -8,23 +8,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -34,7 +36,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.letmesleep.app.AppContainer
 import com.letmesleep.app.data.db.SourcePolicyEntity
@@ -46,14 +47,15 @@ import com.letmesleep.app.domain.policy.PolicyScopeType
 import com.letmesleep.app.domain.policy.PolicyStrategy
 import com.letmesleep.app.domain.policy.RestMode
 import com.letmesleep.app.domain.policy.SourcePolicyRule
-import com.letmesleep.app.ui.components.GlassCard
-import com.letmesleep.app.ui.components.PillTone
-import com.letmesleep.app.ui.components.SectionHeader
-import com.letmesleep.app.ui.components.StatusPill
-import com.letmesleep.app.ui.theme.LetMeSleepPalette
+import com.letmesleep.app.ui.components.IosGroupedSection
+import com.letmesleep.app.ui.components.IosInsetDivider
+import com.letmesleep.app.ui.components.IosSegmentedControl
+import com.letmesleep.app.ui.components.IosSettingsRow
+import com.letmesleep.app.ui.theme.IosPalette
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PolicyScreen(
     container: AppContainer,
@@ -63,11 +65,13 @@ fun PolicyScreen(
     val policies by container.database.sourcePolicyDao().observeAll().collectAsState(initial = emptyList())
     val conversations by container.database.notificationDao().observeConversations().collectAsState(initial = emptyList())
 
+    var previewMode by remember { mutableStateOf(RestMode.NIGHT) }
+    var showCreateSheet by remember { mutableStateOf(false) }
+
     var selectedScopeType by remember { mutableStateOf(PolicyScopeType.APP) }
     var selectedScopeId by remember { mutableStateOf(SourceApp.WECHAT.name) }
     var selectedMode by remember { mutableStateOf(PolicyModeScope.ALL) }
     var selectedStrategy by remember { mutableStateOf(PolicyStrategy.SMART) }
-    var previewMode by remember { mutableStateOf(RestMode.NIGHT) }
     var showNeverWakeWarning by remember { mutableStateOf(false) }
 
     val domainRules = remember(policies) {
@@ -98,6 +102,7 @@ fun PolicyScreen(
                     updatedAtMillis = System.currentTimeMillis()
                 )
             )
+            showCreateSheet = false
         }
     }
 
@@ -105,19 +110,15 @@ fun PolicyScreen(
         AlertDialog(
             onDismissRequest = { showNeverWakeWarning = false },
             title = { Text("确认设置 NEVER_WAKE（硬静默）？") },
-            text = {
-                Text("NEVER_WAKE 会硬静默匹配来源的所有消息，仅记入休息摘要，存在漏报紧急事项的风险。身份未知的发信人不会被允许命中个人级 NEVER_WAKE。")
-            },
+            text = { Text("NEVER_WAKE 会硬静默匹配来源的所有消息，仅记入休息摘要，存在漏报紧急事项的风险。身份未知的发信人不会被允许命中个人级 NEVER_WAKE。") },
             confirmButton = {
                 Button(
                     onClick = {
                         showNeverWakeWarning = false
                         saveRuleAction()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = LetMeSleepPalette.CoralError)
-                ) {
-                    Text("确认保存")
-                }
+                    colors = ButtonDefaults.buttonColors(containerColor = IosPalette.Red)
+                ) { Text("确认保存") }
             },
             dismissButton = {
                 TextButton(onClick = { showNeverWakeWarning = false }) { Text("取消") }
@@ -125,127 +126,89 @@ fun PolicyScreen(
         )
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        item {
-            SectionHeader(
-                title = "来源规则与继承",
-                subtitle = "发信人 → 会话 → 已确认联系人 → 应用 → 全局"
-            )
-        }
+    if (showCreateSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showCreateSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = IosPalette.GroupedSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("新建来源规则", style = MaterialTheme.typography.titleMedium)
 
-        item {
-            GlassCard {
-                Text("新增或覆盖规则", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text("1. 作用域层级", style = MaterialTheme.typography.labelMedium, color = LetMeSleepPalette.TextSecondary)
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        PolicyScopeType.GLOBAL to "全局",
-                        PolicyScopeType.APP to "应用",
-                        PolicyScopeType.CONVERSATION to "会话"
-                    ).forEach { (type, label) ->
-                        FilterChip(
-                            selected = selectedScopeType == type,
-                            onClick = {
-                                selectedScopeType = type
-                                selectedScopeId = when (type) {
-                                    PolicyScopeType.GLOBAL -> "global"
-                                    PolicyScopeType.APP -> SourceApp.WECHAT.name
-                                    PolicyScopeType.CONVERSATION -> conversations.firstOrNull()?.id ?: ""
-                                    else -> ""
-                                }
-                            },
-                            label = { Text(label) },
-                            modifier = Modifier.weight(1f),
-                            colors = policyChipColors()
-                        )
+                IosSegmentedControl(
+                    options = listOf("全局", "应用", "会话"),
+                    selectedIndex = when (selectedScopeType) {
+                        PolicyScopeType.GLOBAL -> 0
+                        PolicyScopeType.APP -> 1
+                        else -> 2
+                    },
+                    onSelect = { idx ->
+                        when (idx) {
+                            0 -> {
+                                selectedScopeType = PolicyScopeType.GLOBAL
+                                selectedScopeId = "global"
+                            }
+                            1 -> {
+                                selectedScopeType = PolicyScopeType.APP
+                                selectedScopeId = SourceApp.WECHAT.name
+                            }
+                            else -> {
+                                selectedScopeType = PolicyScopeType.CONVERSATION
+                                selectedScopeId = conversations.firstOrNull()?.id ?: ""
+                            }
+                        }
                     }
-                }
+                )
 
                 if (selectedScopeType == PolicyScopeType.APP) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(SourceApp.WECHAT, SourceApp.QQ).forEach { app ->
-                            FilterChip(
-                                selected = selectedScopeId == app.name,
-                                onClick = { selectedScopeId = app.name },
-                                label = { Text(app.displayName) },
-                                colors = policyChipColors()
-                            )
+                    IosSegmentedControl(
+                        options = listOf("微信", "QQ"),
+                        selectedIndex = if (selectedScopeId == SourceApp.WECHAT.name) 0 else 1,
+                        onSelect = { idx ->
+                            selectedScopeId = if (idx == 0) SourceApp.WECHAT.name else SourceApp.QQ.name
                         }
-                    }
+                    )
                 } else if (selectedScopeType == PolicyScopeType.CONVERSATION) {
                     if (conversations.isEmpty()) {
-                        Text(
-                            "暂无已捕获会话，请先在「消息」页采集微信/QQ通知。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LetMeSleepPalette.WarningAmber
-                        )
+                        Text("暂无已捕获会话，请先采集微信/QQ通知", style = MaterialTheme.typography.bodySmall, color = IosPalette.Amber)
                     } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            conversations.take(5).forEach { conv ->
-                                FilterChip(
-                                    selected = selectedScopeId == conv.id,
-                                    onClick = { selectedScopeId = conv.id },
-                                    label = { Text("${conv.app}: ${conv.displayName}") },
-                                    colors = policyChipColors()
+                        IosGroupedSection {
+                            conversations.take(4).forEachIndexed { idx, conv ->
+                                if (idx > 0) IosInsetDivider(startPaddingDp = 16)
+                                IosSettingsRow(
+                                    title = "${conv.app}: ${conv.displayName}",
+                                    valueText = if (selectedScopeId == conv.id) "已选" else null,
+                                    valueColor = IosPalette.AccentBlue,
+                                    onClick = { selectedScopeId = conv.id }
                                 )
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
-                Text("2. 适用休息模式", style = MaterialTheme.typography.labelMedium, color = LetMeSleepPalette.TextSecondary)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    PolicyModeScope.entries.forEach { m ->
-                        FilterChip(
-                            selected = selectedMode == m,
-                            onClick = { selectedMode = m },
-                            label = { Text(when (m) {
-                                PolicyModeScope.ALL -> "全部"
-                                PolicyModeScope.NIGHT -> "夜间"
-                                PolicyModeScope.NAP -> "小憩"
-                            }) },
-                            modifier = Modifier.weight(1f),
-                            colors = policyChipColors()
+                IosSegmentedControl(
+                    options = listOf("全部模式", "夜间", "小憩"),
+                    selectedIndex = selectedMode.ordinal,
+                    onSelect = { selectedMode = PolicyModeScope.entries[it] }
+                )
+
+                IosGroupedSection(header = "选择策略") {
+                    PolicyStrategy.entries.forEachIndexed { idx, st ->
+                        if (idx > 0) IosInsetDivider(startPaddingDp = 16)
+                        IosSettingsRow(
+                            title = strategyLabel(st),
+                            valueText = if (selectedStrategy == st) "已选" else null,
+                            valueColor = IosPalette.AccentBlue,
+                            onClick = { selectedStrategy = st }
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
-                Text("3. 决策策略", style = MaterialTheme.typography.labelMedium, color = LetMeSleepPalette.TextSecondary)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    PolicyStrategy.entries.chunked(2).forEach { row ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            row.forEach { st ->
-                                FilterChip(
-                                    selected = selectedStrategy == st,
-                                    onClick = { selectedStrategy = st },
-                                    label = { Text(strategyLabel(st)) },
-                                    modifier = Modifier.weight(1f),
-                                    colors = policyChipColors()
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
                 Button(
                     enabled = selectedScopeId.isNotBlank(),
                     onClick = {
@@ -255,111 +218,105 @@ fun PolicyScreen(
                             saveRuleAction()
                         }
                     },
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = LetMeSleepPalette.MoonlightGold,
-                        contentColor = Color(0xFF1A1407)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
                 ) {
                     Text("保存规则")
                 }
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
+    }
 
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
         item {
-            GlassCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Default.AccountTree, contentDescription = null, tint = LetMeSleepPalette.DawnTeal)
-                        Text("最终命中预览", style = MaterialTheme.typography.titleMedium)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        RestMode.entries.forEach { rm ->
-                            FilterChip(
-                                selected = previewMode == rm,
-                                onClick = { previewMode = rm },
-                                label = { Text(if (rm == RestMode.NIGHT) "夜间" else "小憩") },
-                                colors = policyChipColors()
-                            )
-                        }
-                    }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("规则", style = MaterialTheme.typography.headlineMedium, color = IosPalette.LabelPrimary)
+                    Text("发信人 → 会话 → 联系人 → 应用 → 全局", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                val previewTargets = if (conversations.isEmpty()) {
-                    listOf(
-                        "微信示例会话" to MessageSource(SourceApp.WECHAT, "sample_wc", null, IdentityConfidence.UNKNOWN, false),
-                        "QQ示例会话" to MessageSource(SourceApp.QQ, "sample_qq", null, IdentityConfidence.UNKNOWN, false)
-                    )
-                } else {
-                    conversations.take(4).map { conv ->
-                        "${conv.app} · ${conv.displayName}" to MessageSource(
-                            app = runCatching { SourceApp.valueOf(conv.app) }.getOrDefault(SourceApp.OTHER),
-                            conversationId = conv.id,
-                            senderId = null,
-                            senderConfidence = IdentityConfidence.UNKNOWN,
-                            senderUserConfirmed = false
-                        )
-                    }
-                }
-
-                previewTargets.forEach { (label, source) ->
-                    val resolved = container.policyResolver.resolve(source, previewMode, domainRules)
-                    Text(
-                        text = "$label → ${strategyLabel(resolved.strategy)}",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = LetMeSleepPalette.MoonlightGold
-                    )
-                    Text(
-                        text = resolved.trace.lastOrNull().orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = LetMeSleepPalette.TextSecondary
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+                IconButton(onClick = { showCreateSheet = true }) {
+                    Icon(Icons.Default.Add, contentDescription = "新建规则", tint = IosPalette.AccentBlue)
                 }
             }
         }
 
         item {
-            Text(
-                text = "已保存规则 (${policies.size})",
-                style = MaterialTheme.typography.titleMedium,
-                color = LetMeSleepPalette.TextPrimary
+            IosSegmentedControl(
+                options = listOf("夜间模式命中预览", "小憩模式命中预览"),
+                selectedIndex = if (previewMode == RestMode.NIGHT) 0 else 1,
+                onSelect = { previewMode = if (it == 0) RestMode.NIGHT else RestMode.NAP }
             )
         }
 
-        items(policies, key = { it.id }) { rule ->
-            GlassCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "${rule.scopeType}[${rule.scopeId}]",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = LetMeSleepPalette.TextPrimary
-                        )
-                        StatusPill(
-                            text = "${rule.mode} · ${rule.strategy}",
+        item {
+            val previewTargets = if (conversations.isEmpty()) {
+                listOf(
+                    "微信示例会话" to MessageSource(SourceApp.WECHAT, "sample_wc", null, IdentityConfidence.UNKNOWN, false),
+                    "QQ示例会话" to MessageSource(SourceApp.QQ, "sample_qq", null, IdentityConfidence.UNKNOWN, false)
+                )
+            } else {
+                conversations.take(4).map { conv ->
+                    "${conv.app} · ${conv.displayName}" to MessageSource(
+                        app = runCatching { SourceApp.valueOf(conv.app) }.getOrDefault(SourceApp.OTHER),
+                        conversationId = conv.id,
+                        senderId = null,
+                        senderConfidence = IdentityConfidence.UNKNOWN,
+                        senderUserConfirmed = false
+                    )
+                }
+            }
+
+            IosGroupedSection(header = "继承命中结果") {
+                previewTargets.forEachIndexed { idx, (label, source) ->
+                    if (idx > 0) IosInsetDivider()
+                    val resolved = container.policyResolver.resolve(source, previewMode, domainRules)
+                    IosSettingsRow(
+                        icon = Icons.Default.AccountTree,
+                        iconTint = IosPalette.AccentBlue,
+                        title = label,
+                        subtitle = resolved.trace.lastOrNull().orEmpty(),
+                        valueText = resolved.strategy.name,
+                        valueColor = IosPalette.IceBlue
+                    )
+                }
+            }
+        }
+
+        item {
+            IosGroupedSection(header = "已保存规则 (${policies.size})") {
+                if (policies.isEmpty()) {
+                    IosSettingsRow(
+                        title = "暂无自定义规则",
+                        subtitle = "点击右上角 + 添加应用或会话级规则"
+                    )
+                } else {
+                    policies.forEachIndexed { idx, rule ->
+                        if (idx > 0) IosInsetDivider()
+                        IosSettingsRow(
                             icon = Icons.Default.Shield,
-                            tone = if (rule.strategy == "NEVER_WAKE") PillTone.ERROR else PillTone.INFO
-                        )
-                    }
-                    IconButton(onClick = {
-                        scope.launch { container.database.sourcePolicyDao().deleteById(rule.id) }
-                    }) {
-                        Icon(
-                            Icons.Default.DeleteOutline,
-                            contentDescription = "删除规则",
-                            tint = LetMeSleepPalette.CoralError
+                            iconTint = if (rule.strategy == "NEVER_WAKE") IosPalette.Red else IosPalette.Green,
+                            title = "${rule.scopeType}[${rule.scopeId}]",
+                            subtitle = "${rule.mode} · ${rule.strategy}",
+                            trailing = {
+                                IconButton(onClick = {
+                                    scope.launch { container.database.sourcePolicyDao().deleteById(rule.id) }
+                                }) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = "删除", tint = IosPalette.Red)
+                                }
+                            }
                         )
                     }
                 }
@@ -368,18 +325,10 @@ fun PolicyScreen(
     }
 }
 
-@Composable
-private fun policyChipColors() = FilterChipDefaults.filterChipColors(
-    selectedContainerColor = LetMeSleepPalette.MoonlightGoldSoft,
-    selectedLabelColor = LetMeSleepPalette.MoonlightGold,
-    containerColor = LetMeSleepPalette.DeepSky.copy(alpha = 0.6f),
-    labelColor = LetMeSleepPalette.TextSecondary
-)
-
 private fun strategyLabel(strategy: PolicyStrategy): String = when (strategy) {
-    PolicyStrategy.ALWAYS_WAKE -> "ALWAYS_WAKE 必醒"
-    PolicyStrategy.HIGH_ATTENTION -> "HIGH 高关注"
-    PolicyStrategy.SMART -> "SMART 智能"
-    PolicyStrategy.LOW_ATTENTION -> "LOW 低打扰"
-    PolicyStrategy.NEVER_WAKE -> "NEVER 硬静默"
+    PolicyStrategy.ALWAYS_WAKE -> "ALWAYS_WAKE · 必醒"
+    PolicyStrategy.HIGH_ATTENTION -> "HIGH_ATTENTION · 高关注"
+    PolicyStrategy.SMART -> "SMART · AI 与本地联合判断"
+    PolicyStrategy.LOW_ATTENTION -> "LOW_ATTENTION · 尽量静默"
+    PolicyStrategy.NEVER_WAKE -> "NEVER_WAKE · 硬静默"
 }
