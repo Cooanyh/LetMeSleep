@@ -93,8 +93,8 @@ fun InboxScreen(
 ) {
     val scope = rememberCoroutineScope()
     val settings by container.settingsRepository.settings.collectAsState(initial = AppSettings())
-    val messages by container.notificationIngestor.observeCapturedMessages().collectAsState(initial = emptyList())
-    val gaps by container.database.coverageGapDao().observeRecent().collectAsState(initial = emptyList())
+    val messages by remember(container) { container.notificationIngestor.observeCapturedMessages() }.collectAsState(initial = emptyList())
+    val gaps by remember(container) { container.database.coverageGapDao().observeRecent() }.collectAsState(initial = emptyList())
     val isConnected by container.listenerConnectionTracker.isConnected.collectAsState()
 
     var confirmClear by remember { mutableStateOf(false) }

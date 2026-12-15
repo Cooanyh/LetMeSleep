@@ -120,11 +120,13 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val settings by container.settingsRepository.settings.collectAsState(initial = AppSettings())
-    val activeSession by container.database.restSessionDao().observeActiveSession().collectAsState(initial = null)
-    val activePlans by container.database.wakePlanDao().observeActivePlans().collectAsState(initial = emptyList())
-    val sessionMessages by (activeSession?.let {
-        container.database.notificationDao().observeMessagesForSession(it.id)
-    } ?: kotlinx.coroutines.flow.flowOf(emptyList())).collectAsState(initial = emptyList())
+    val activeSession by remember(container) { container.database.restSessionDao().observeActiveSession() }.collectAsState(initial = null)
+    val activePlans by remember(container) { container.database.wakePlanDao().observeActivePlans() }.collectAsState(initial = emptyList())
+    val sessionId = activeSession?.id
+    val sessionMessages by remember(container, sessionId) {
+        sessionId?.let { container.database.notificationDao().observeMessagesForSession(it) }
+            ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
 
     val dndRuleStatus by container.dndController.ruleStatus.collectAsState()
     val aiStatus by container.aiProvider.status.collectAsState()

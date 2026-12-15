@@ -71,9 +71,9 @@ fun PolicyScreen(
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
-    val policies by container.database.sourcePolicyDao().observeAll().collectAsState(initial = emptyList())
-    val conversations by container.database.notificationDao().observeConversations().collectAsState(initial = emptyList())
-    val senderAliases by container.database.notificationDao().observeSenderAliases().collectAsState(initial = emptyList())
+    val policies by remember(container) { container.database.sourcePolicyDao().observeAll() }.collectAsState(initial = emptyList())
+    val conversations by remember(container) { container.database.notificationDao().observeConversations() }.collectAsState(initial = emptyList())
+    val senderAliases by remember(container) { container.database.notificationDao().observeSenderAliases() }.collectAsState(initial = emptyList())
 
     var previewMode by remember { mutableStateOf(RestMode.NIGHT) }
     var showCreateSheet by remember { mutableStateOf(false) }

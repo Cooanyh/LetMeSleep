@@ -102,11 +102,9 @@ class MainActivity : ComponentActivity() {
                 val pagerState = rememberPagerState(initialPage = 0, pageCount = { 5 })
                 var showDiagnostics by rememberSaveable { mutableStateOf(false) }
 
-                val activeSession by app.container.database.restSessionDao()
-                    .observeActiveSession()
+                val activeSession by remember(app) { app.container.database.restSessionDao().observeActiveSession() }
                     .collectAsState(initial = null)
-                val gaps by app.container.database.coverageGapDao()
-                    .observeRecent()
+                val gaps by remember(app) { app.container.database.coverageGapDao().observeRecent() }
                     .collectAsState(initial = emptyList())
 
                 val currentPage by remember { derivedStateOf { pagerState.currentPage } }
