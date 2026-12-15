@@ -227,6 +227,15 @@ class MessageAnalysisPipeline(
                 updatedAtMillis = System.currentTimeMillis()
             )
         )
+        for (msg in convMessages) {
+            eventDao.insertEvidence(
+                EventEvidenceEntity(
+                    eventId = eventId,
+                    messageId = msg.id,
+                    relationType = if (msg.id == messageId) "PRIMARY" else "CONTEXT"
+                )
+            )
+        }
 
         val wake = outcome.wakeResult
         val targetMillis = wake?.targetWakeAt?.toEpochMilli()
