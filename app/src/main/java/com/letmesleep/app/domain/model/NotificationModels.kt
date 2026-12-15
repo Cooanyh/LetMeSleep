@@ -69,6 +69,7 @@ data class ParsedNotification(
 
 data class CapturedMessageView(
     val id: String,
+    val packageName: String = "",
     val sourceApp: SourceApp,
     val conversationId: String,
     val conversationType: ConversationType,

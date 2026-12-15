@@ -171,17 +171,23 @@ class NotificationIngestorImpl(
         return combine(
             notificationDao.observeRecentMessages(),
             notificationDao.observeConversations(),
-            notificationDao.observeSenderAliases()
-        ) { messages, conversations, senders ->
+            notificationDao.observeSenderAliases(),
+            notificationDao.observeRecentRecords()
+        ) { messages, conversations, senders, records ->
             val convMap = conversations.associateBy { it.id }
             val senderMap = senders.associateBy { it.id }
+            val recordPkgMap = records.associate { it.id to it.packageName }
             messages.map { msg ->
                 val conv = convMap[msg.conversationId]
                 val sender = msg.senderId?.let { senderMap[it] }
+                val sourceApp = runCatching { SourceApp.valueOf(conv?.app ?: "OTHER") }.getOrDefault(SourceApp.OTHER)
+                val pkg = recordPkgMap[msg.notificationRecordId]
+                    ?: sourceApp.packageNames.firstOrNull().orEmpty()
                 val decrypted = cipher.decrypt(msg.contentEncrypted) ?: "(密钥不可用，无法解密)"
                 CapturedMessageView(
                     id = msg.id,
-                    sourceApp = runCatching { SourceApp.valueOf(conv?.app ?: "OTHER") }.getOrDefault(SourceApp.OTHER),
+                    packageName = pkg,
+                    sourceApp = sourceApp,
                     conversationId = msg.conversationId,
                     conversationType = runCatching { ConversationType.valueOf(conv?.type ?: "UNKNOWN") }.getOrDefault(ConversationType.UNKNOWN),
                     conversationLabel = conv?.displayName ?: "未知会话",

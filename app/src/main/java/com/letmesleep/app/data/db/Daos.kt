@@ -36,6 +36,9 @@ interface NotificationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRecord(record: NotificationRecordEntity)
 
+    @Query("SELECT * FROM notification_records ORDER BY postedAtMillis DESC LIMIT 200")
+    fun observeRecentRecords(): Flow<List<NotificationRecordEntity>>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertConversationIfAbsent(conversation: ConversationEntity): Long
 

@@ -39,7 +39,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.letmesleep.app.AppContainer
 import com.letmesleep.app.data.settings.AppSettings
+import com.letmesleep.app.domain.analysis.UserProfileContext
 import com.letmesleep.app.domain.model.AiProviderStatus
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import com.letmesleep.app.ui.components.CompactStatusBadge
 import com.letmesleep.app.ui.components.IosGroupedSection
 import com.letmesleep.app.ui.components.IosInsetDivider
@@ -68,6 +71,12 @@ fun SettingsScreen(
     var napBuf by remember { mutableStateOf("10") }
     var attentionWin by remember { mutableStateOf("60") }
 
+    var profileAliases by remember { mutableStateOf("") }
+    var profileGroups by remember { mutableStateOf("") }
+    var profileRoles by remember { mutableStateOf("") }
+    var profileLocations by remember { mutableStateOf("") }
+    var profileExtra by remember { mutableStateOf("") }
+
     var statusMsg by remember { mutableStateOf("") }
     var confirmWipe by remember { mutableStateOf(false) }
 
@@ -81,6 +90,17 @@ fun SettingsScreen(
         napPrep = settings.napPrepMinutes.toString()
         napBuf = settings.napBufferMinutes.toString()
         attentionWin = settings.attentionWindowMinutes.toString()
+        if (settings.userProfileEncryptedJson.isNotBlank()) {
+            val decrypted = container.cipher.decrypt(settings.userProfileEncryptedJson)
+            val parsed = decrypted?.let { runCatching { Json.decodeFromString<UserProfileContext>(it) }.getOrNull() }
+            if (parsed != null) {
+                if (profileAliases.isEmpty()) profileAliases = parsed.aliases
+                if (profileGroups.isEmpty()) profileGroups = parsed.groups
+                if (profileRoles.isEmpty()) profileRoles = parsed.roles
+                if (profileLocations.isEmpty()) profileLocations = parsed.locations
+                if (profileExtra.isEmpty()) profileExtra = parsed.extraContext
+            }
+        }
     }
 
     if (confirmWipe) {
@@ -244,6 +264,79 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = IosPalette.ElevatedSurface)
                     ) { Text("测试连接") }
+                }
+            }
+        }
+
+        item {
+            IosGroupedSection(
+                header = "个人身份与关联背景（供 AI 精准识别）",
+                footer = "填写你的称呼、分组、职务、地点等，帮助 AI 在群聊未点名道姓时精准判断是否需要叫醒你；本地 Keystore 加密保存。"
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = profileAliases,
+                        onValueChange = { profileAliases = it },
+                        label = { Text("姓名 / 外号 / 称呼（如：小A、张三）") },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = profileGroups,
+                        onValueChange = { profileGroups = it },
+                        label = { Text("所属小组 / 组织 / 班级（如：A组、计科23级）") },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = profileRoles,
+                        onValueChange = { profileRoles = it },
+                        label = { Text("担任职务 / 角色（如：社长、值班负责人）") },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = profileLocations,
+                        onValueChange = { profileLocations = it },
+                        label = { Text("关联地点（如：南校区、3号实验楼）") },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = profileExtra,
+                        onValueChange = { profileExtra = it },
+                        label = { Text("其他关联信息（如：本周负责提交实习表）") },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        maxLines = 3
+                    )
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                val profile = UserProfileContext(
+                                    aliases = profileAliases.trim(),
+                                    groups = profileGroups.trim(),
+                                    roles = profileRoles.trim(),
+                                    locations = profileLocations.trim(),
+                                    extraContext = profileExtra.trim()
+                                )
+                                val jsonStr = Json.encodeToString(profile)
+                                val encrypted = container.cipher.encrypt(jsonStr)
+                                container.settingsRepository.updateUserProfile(encrypted)
+                                statusMsg = "个人身份与关联背景已加密保存"
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("保存个人背景") }
                 }
             }
         }

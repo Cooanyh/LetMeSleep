@@ -14,12 +14,16 @@ class LocalFallbackAnalyzer {
 
         val isUrgentKeyword = URGENT_KEYWORDS.any { lower.contains(it) }
         val isCancelKeyword = CANCEL_KEYWORDS.any { lower.contains(it) }
+        val matchedProfileKeyword = request.userProfile.keywords()
+            .firstOrNull { kw -> lower.contains(kw.lowercase()) }
 
         val (requiresUser, risk, urgency, status) = when {
             request.appliedStrategy == PolicyStrategy.ALWAYS_WAKE ->
                 Quad(TriState.YES, EventRisk.HIGH, EventUrgency.IMMEDIATE, EventStatus.OPEN)
             isUrgentKeyword ->
                 Quad(TriState.YES, EventRisk.HIGH, EventUrgency.IMMEDIATE, EventStatus.OPEN)
+            matchedProfileKeyword != null ->
+                Quad(TriState.YES, EventRisk.HIGH, EventUrgency.TIME_BOUND, EventStatus.OPEN)
             request.appliedStrategy == PolicyStrategy.HIGH_ATTENTION ->
                 Quad(TriState.UNKNOWN, EventRisk.MEDIUM, EventUrgency.UNKNOWN, EventStatus.OPEN)
             isCancelKeyword ->

@@ -45,6 +45,7 @@ import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.domain.model.ContentVisibility
 import com.letmesleep.app.domain.model.IdentityConfidence
 import com.letmesleep.app.domain.model.SourceApp
+import com.letmesleep.app.ui.components.AppIconImage
 import com.letmesleep.app.ui.components.CompactStatusBadge
 import com.letmesleep.app.ui.components.IosGroupedSection
 import com.letmesleep.app.ui.components.IosInsetDivider
@@ -142,31 +143,47 @@ fun InboxScreen(
 
         item {
             IosGroupedSection(header = "监听来源") {
-                IosSettingsRow(
-                    icon = Icons.Default.ChatBubble,
-                    iconTint = IosPalette.WeChatGreen,
-                    title = "微信",
-                    trailing = {
-                        Switch(
-                            checked = settings.listenWeChat,
-                            onCheckedChange = { scope.launch { container.settingsRepository.setSourceEnabled(wechat = it) } },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = IosPalette.Green)
-                        )
-                    }
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AppIconImage(
+                        packageName = "com.tencent.mm",
+                        fallbackLetter = "微",
+                        fallbackColor = IosPalette.WeChatGreen,
+                        size = 28.dp
+                    )
+                    Text("微信", style = MaterialTheme.typography.bodyLarge, color = IosPalette.LabelPrimary, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = settings.listenWeChat,
+                        onCheckedChange = { scope.launch { container.settingsRepository.setSourceEnabled(wechat = it) } },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = IosPalette.Green)
+                    )
+                }
                 IosInsetDivider()
-                IosSettingsRow(
-                    icon = Icons.Default.Forum,
-                    iconTint = IosPalette.QqBlue,
-                    title = "QQ / TIM",
-                    trailing = {
-                        Switch(
-                            checked = settings.listenQq,
-                            onCheckedChange = { scope.launch { container.settingsRepository.setSourceEnabled(qq = it) } },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = IosPalette.Green)
-                        )
-                    }
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AppIconImage(
+                        packageName = "com.tencent.mobileqq",
+                        fallbackLetter = "Q",
+                        fallbackColor = IosPalette.QqBlue,
+                        size = 28.dp
+                    )
+                    Text("QQ / TIM", style = MaterialTheme.typography.bodyLarge, color = IosPalette.LabelPrimary, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = settings.listenQq,
+                        onCheckedChange = { scope.launch { container.settingsRepository.setSourceEnabled(qq = it) } },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = IosPalette.Green)
+                    )
+                }
                 IosInsetDivider()
                 IosSettingsRow(
                     icon = Icons.Default.Notifications,
@@ -215,15 +232,12 @@ fun InboxScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.Top
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(badgeColor.copy(alpha = 0.2f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(letter, style = MaterialTheme.typography.labelLarge, color = badgeColor)
-                                }
+                                AppIconImage(
+                                    packageName = msg.packageName,
+                                    fallbackLetter = letter,
+                                    fallbackColor = badgeColor,
+                                    size = 34.dp
+                                )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
