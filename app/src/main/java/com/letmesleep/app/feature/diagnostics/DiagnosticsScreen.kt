@@ -253,11 +253,16 @@ fun DiagnosticsScreen(
                 )
                 IosInsetDivider()
 
+                val bypassDndBlocked = health.alarmChannelDetail.contains("允许绕过勿扰=false")
                 IosSettingsRow(
                     icon = Icons.Default.Shield,
-                    iconTint = if (health.alarmChannelReady) IosPalette.Green else IosPalette.Red,
+                    iconTint = if (health.alarmChannelReady && !bypassDndBlocked) IosPalette.Green else IosPalette.Amber,
                     title = "闹钟通知渠道",
-                    subtitle = health.alarmChannelDetail,
+                    subtitle = if (bypassDndBlocked) {
+                        "${health.alarmChannelDetail}。vivo/国产ROM建议点此开启「勿扰时允许打扰」，并在系统应用信息开启「锁屏显示 / 后台弹出界面」。"
+                    } else {
+                        health.alarmChannelDetail
+                    },
                     showChevron = true,
                     onClick = { context.startActivity(container.permissionDiagnostics.alarmChannelSettingsIntent()) }
                 )

@@ -7,6 +7,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,10 +42,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.letmesleep.app.LetMeSleepApp
 import com.letmesleep.app.ui.components.CompactStatusBadge
 import com.letmesleep.app.ui.components.IosGroupedSection
+import com.letmesleep.app.ui.components.IosInsetDivider
 import com.letmesleep.app.ui.components.IosSettingsRow
 import com.letmesleep.app.ui.theme.IosPalette
 import com.letmesleep.app.ui.theme.LetMeSleepTheme
@@ -82,30 +96,78 @@ class RingingActivity : ComponentActivity() {
                 }
             }
 
+            val infinite = rememberInfiniteTransition(label = "ring_breath")
+            val haloAlpha by infinite.animateFloat(
+                initialValue = 0.08f,
+                targetValue = 0.24f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1400, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "halo_alpha"
+            )
+            val badgeScale by infinite.animateFloat(
+                initialValue = 1.0f,
+                targetValue = 1.04f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1400, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "badge_scale"
+            )
+
             LetMeSleepTheme {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(IosPalette.Black)
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 28.dp)
                 ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val center = Offset(size.width * 0.5f, size.height * 0.28f)
+                        val radius = size.width * 0.65f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    IosPalette.Red.copy(alpha = haloAlpha),
+                                    Color.Transparent
+                                ),
+                                center = center,
+                                radius = radius
+                            ),
+                            center = center,
+                            radius = radius
+                        )
+                    }
+
                     Column(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 28.dp),
                         verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         CompactStatusBadge(
                             text = if (isTest) "T0 测试闹钟" else "安全唤醒提醒",
                             icon = Icons.Default.NotificationsActive,
-                            color = IosPalette.Red
+                            color = IosPalette.Red,
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = badgeScale
+                                scaleY = badgeScale
+                            }
                         )
 
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
                                 text = clockFmt.format(Date(nowMillis)),
-                                style = MaterialTheme.typography.displayLarge,
+                                style = MaterialTheme.typography.displayLarge.copy(
+                                    fontSize = 72.sp,
+                                    lineHeight = 76.sp,
+                                    letterSpacing = (-2.0).sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum"
+                                ),
                                 color = IosPalette.LabelPrimary
                             )
                             Spacer(modifier = Modifier.height(8.dp))
@@ -122,6 +184,7 @@ class RingingActivity : ComponentActivity() {
                                 subtitle = reason
                             )
                             if (latestSafeMillis > 0L) {
+                                IosInsetDivider(startPaddingDp = 16)
                                 IosSettingsRow(
                                     icon = Icons.Default.Schedule,
                                     iconTint = IosPalette.Amber,
@@ -130,6 +193,7 @@ class RingingActivity : ComponentActivity() {
                                 )
                             }
                             if (snoozeMessage.isNotEmpty()) {
+                                IosInsetDivider(startPaddingDp = 16)
                                 IosSettingsRow(
                                     title = snoozeMessage,
                                     valueColor = IosPalette.Red
@@ -149,6 +213,9 @@ class RingingActivity : ComponentActivity() {
                                             val plan = app.container.database.wakePlanDao().getPlanById(planId)
                                             if (plan != null) {
                                                 app.container.database.wakePlanDao().upsertPlan(plan.copy(state = "ACKNOWLEDGED"))
+                                                if (plan.planType == "SESSION_END") {
+                                                    app.container.restSessionManager.endActiveSession()
+                                                }
                                             }
                                         }
                                         val nm = getSystemService(NotificationManager::class.java)

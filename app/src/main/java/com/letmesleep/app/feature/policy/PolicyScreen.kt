@@ -64,6 +64,7 @@ fun PolicyScreen(
     val scope = rememberCoroutineScope()
     val policies by container.database.sourcePolicyDao().observeAll().collectAsState(initial = emptyList())
     val conversations by container.database.notificationDao().observeConversations().collectAsState(initial = emptyList())
+    val senderAliases by container.database.notificationDao().observeSenderAliases().collectAsState(initial = emptyList())
 
     var previewMode by remember { mutableStateOf(RestMode.NIGHT) }
     var showCreateSheet by remember { mutableStateOf(false) }
@@ -141,11 +142,12 @@ fun PolicyScreen(
                 Text("新建来源规则", style = MaterialTheme.typography.titleMedium)
 
                 IosSegmentedControl(
-                    options = listOf("全局", "应用", "会话"),
+                    options = listOf("全局", "应用", "会话", "发信人"),
                     selectedIndex = when (selectedScopeType) {
                         PolicyScopeType.GLOBAL -> 0
                         PolicyScopeType.APP -> 1
-                        else -> 2
+                        PolicyScopeType.CONVERSATION -> 2
+                        else -> 3
                     },
                     onSelect = { idx ->
                         when (idx) {
@@ -157,9 +159,14 @@ fun PolicyScreen(
                                 selectedScopeType = PolicyScopeType.APP
                                 selectedScopeId = SourceApp.WECHAT.name
                             }
-                            else -> {
+                            2 -> {
                                 selectedScopeType = PolicyScopeType.CONVERSATION
                                 selectedScopeId = conversations.firstOrNull()?.id ?: ""
+                            }
+                            else -> {
+                                selectedScopeType = PolicyScopeType.CONVERSATION_SENDER
+                                val firstSender = senderAliases.firstOrNull()
+                                selectedScopeId = if (firstSender != null) "${firstSender.conversationId}:${firstSender.id}" else ""
                             }
                         }
                     }
@@ -178,13 +185,45 @@ fun PolicyScreen(
                         Text("暂无已捕获会话，请先采集微信/QQ通知", style = MaterialTheme.typography.bodySmall, color = IosPalette.Amber)
                     } else {
                         IosGroupedSection {
-                            conversations.take(4).forEachIndexed { idx, conv ->
+                            conversations.forEachIndexed { idx, conv ->
                                 if (idx > 0) IosInsetDivider(startPaddingDp = 16)
                                 IosSettingsRow(
                                     title = "${conv.app}: ${conv.displayName}",
                                     valueText = if (selectedScopeId == conv.id) "已选" else null,
                                     valueColor = IosPalette.AccentBlue,
                                     onClick = { selectedScopeId = conv.id }
+                                )
+                            }
+                        }
+                    }
+                } else if (selectedScopeType == PolicyScopeType.CONVERSATION_SENDER) {
+                    if (senderAliases.isEmpty()) {
+                        Text("暂无已捕获发信人，请先采集微信/QQ通知", style = MaterialTheme.typography.bodySmall, color = IosPalette.Amber)
+                    } else {
+                        val convMap = remember(conversations) { conversations.associateBy { it.id } }
+                        IosGroupedSection {
+                            senderAliases.forEachIndexed { idx, sender ->
+                                if (idx > 0) IosInsetDivider(startPaddingDp = 16)
+                                val scopeKey = "${sender.conversationId}:${sender.id}"
+                                val convName = convMap[sender.conversationId]?.displayName ?: "会话"
+                                IosSettingsRow(
+                                    title = "${sender.displayName} · $convName",
+                                    subtitle = if (sender.userConfirmed) "已确认身份" else "未确认身份（仅可设非静默规则）",
+                                    trailing = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (!sender.userConfirmed) {
+                                                TextButton(onClick = {
+                                                    scope.launch { container.database.notificationDao().confirmSenderAlias(sender.id) }
+                                                }) {
+                                                    Text("确认身份", color = IosPalette.Green)
+                                                }
+                                            }
+                                            if (selectedScopeId == scopeKey) {
+                                                Text("已选", color = IosPalette.AccentBlue, style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
+                                    },
+                                    onClick = { selectedScopeId = scopeKey }
                                 )
                             }
                         }
@@ -303,12 +342,29 @@ fun PolicyScreen(
                         subtitle = "点击右上角 + 添加应用或会话级规则"
                     )
                 } else {
+                    val convMap = remember(conversations) { conversations.associateBy { it.id } }
+                    val senderMap = remember(senderAliases) { senderAliases.associateBy { it.id } }
                     policies.forEachIndexed { idx, rule ->
                         if (idx > 0) IosInsetDivider()
+                        val readableTitle = when (rule.scopeType) {
+                            PolicyScopeType.GLOBAL.name -> "全局默认规则"
+                            PolicyScopeType.APP.name -> "应用 · ${rule.scopeId}"
+                            PolicyScopeType.CONVERSATION.name -> {
+                                val conv = convMap[rule.scopeId]
+                                if (conv != null) "会话 · ${conv.displayName}" else "会话 · ${rule.scopeId.take(8)}"
+                            }
+                            PolicyScopeType.CONVERSATION_SENDER.name -> {
+                                val parts = rule.scopeId.split(':', limit = 2)
+                                val convName = convMap[parts.getOrNull(0)]?.displayName ?: "会话"
+                                val senderName = senderMap[parts.getOrNull(1)]?.displayName ?: "发信人"
+                                "发信人 · $senderName ($convName)"
+                            }
+                            else -> "${rule.scopeType}[${rule.scopeId}]"
+                        }
                         IosSettingsRow(
                             icon = Icons.Default.Shield,
                             iconTint = if (rule.strategy == "NEVER_WAKE") IosPalette.Red else IosPalette.Green,
-                            title = "${rule.scopeType}[${rule.scopeId}]",
+                            title = readableTitle,
                             subtitle = "${rule.mode} · ${rule.strategy}",
                             trailing = {
                                 IconButton(onClick = {

@@ -138,14 +138,38 @@ class EventAggregationEngine(
             }
         }
 
-        if (finalDecision.eventStatus == EventStatus.CANCELLED || finalDecision.eventStatus == EventStatus.RESOLVED) {
+        val adjustedDecision = when (request.appliedStrategy) {
+            PolicyStrategy.LOW_ATTENTION -> {
+                if (finalDecision.risk !in setOf(EventRisk.CRITICAL, EventRisk.HIGH)) {
+                    finalDecision.copy(
+                        requiresUser = TriState.NO,
+                        reason = "${finalDecision.reason}（命中 LOW_ATTENTION，低/中风险仅入摘要）"
+                    )
+                } else {
+                    finalDecision
+                }
+            }
+            PolicyStrategy.HIGH_ATTENTION -> {
+                if (finalDecision.requiresUser == TriState.UNKNOWN && finalDecision.risk != EventRisk.LOW) {
+                    finalDecision.copy(
+                        requiresUser = TriState.YES,
+                        reason = "${finalDecision.reason}（命中 HIGH_ATTENTION，不确定事项保守介入）"
+                    )
+                } else {
+                    finalDecision
+                }
+            }
+            else -> finalDecision
+        }
+
+        if (adjustedDecision.eventStatus == EventStatus.CANCELLED || adjustedDecision.eventStatus == EventStatus.RESOLVED) {
             return EventDecisionOutcome(
                 eventId = request.eventId,
                 revision = request.eventRevision,
                 accepted = true,
                 validationStatus = validationStatus,
                 modelUsed = modelUsed,
-                decision = finalDecision,
+                decision = adjustedDecision,
                 wakeResult = WakeCalculationResult(
                     action = WakeAction.IGNORE_TO_SUMMARY,
                     targetWakeAt = null,
@@ -159,12 +183,12 @@ class EventAggregationEngine(
 
         val wake = wakeTimeCalculator.calculate(
             WakeCalculationInput(
-                requiresUser = finalDecision.requiresUser,
-                risk = finalDecision.risk,
-                urgency = finalDecision.urgency,
+                requiresUser = adjustedDecision.requiresUser,
+                risk = adjustedDecision.risk,
+                urgency = adjustedDecision.urgency,
                 completionDeadlineAt = completionDt,
                 interventionDeadlineAt = interventionDt,
-                estimatedDurationMaxMinutes = finalDecision.estimatedDurationMinutes?.max,
+                estimatedDurationMaxMinutes = adjustedDecision.estimatedDurationMinutes?.max,
                 reliableNormalWakeAt = reliableNormalWakeAt,
                 config = wakeConfig
             )
@@ -176,7 +200,7 @@ class EventAggregationEngine(
             accepted = true,
             validationStatus = validationStatus,
             modelUsed = modelUsed,
-            decision = finalDecision,
+            decision = adjustedDecision,
             wakeResult = wake
         )
     }

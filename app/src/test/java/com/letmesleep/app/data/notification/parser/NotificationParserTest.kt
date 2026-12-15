@@ -145,7 +145,7 @@ class NotificationParserTest {
         assertEquals("社团干事群", parsed.conversationLabel)
         assertEquals("副社长", parsed.senderLabel)
         assertEquals("请A组和社长明天10点前确认场地", parsed.content)
-        assertEquals("wechat-v2", parsed.parserVersion)
+        assertEquals("wechat-v3", parsed.parserVersion)
     }
 
     @Test
@@ -165,5 +165,75 @@ class NotificationParserTest {
         val parsed = registry.parse(snapshot)
         assertEquals(ConversationType.PRIVATE, parsed.conversationType)
         assertEquals("李四", parsed.senderLabel)
+    }
+
+    @Test
+    fun `wechat mini program service notification classifies as MINI_PROGRAM`() {
+        val snapshot = NotificationSnapshot(
+            packageName = "com.tencent.mm",
+            notificationKey = "0|com.tencent.mm|106|null|1001",
+            postedAtMillis = 1_700_000_000_000L,
+            title = "服务通知",
+            text = "取餐提醒: 请于20:30前取餐",
+            subText = null,
+            bigText = null,
+            conversationTitle = null,
+            isGroupConversation = false
+        )
+
+        val parsed = registry.parse(snapshot)
+        assertEquals(ConversationType.MINI_PROGRAM, parsed.conversationType)
+        assertEquals("wechat-v3", parsed.parserVersion)
+    }
+
+    @Test
+    fun `wechat official account classifies as OFFICIAL_ACCOUNT`() {
+        val snapshot = NotificationSnapshot(
+            packageName = "com.tencent.mm",
+            notificationKey = "0|com.tencent.mm|107|null|1001",
+            postedAtMillis = 1_700_000_000_000L,
+            title = "订阅号消息",
+            text = "校团委: 明早活动通知",
+            subText = null,
+            bigText = null,
+            conversationTitle = null,
+            isGroupConversation = false
+        )
+
+        val parsed = registry.parse(snapshot)
+        assertEquals(ConversationType.OFFICIAL_ACCOUNT, parsed.conversationType)
+    }
+
+    @Test
+    fun `qq mini program and official account classify accurately`() {
+        val mp = registry.parse(
+            NotificationSnapshot(
+                packageName = "com.tencent.mobileqq",
+                notificationKey = "q-mp",
+                postedAtMillis = 1_700_000_000_000L,
+                title = "QQ邮箱提醒",
+                text = "您有一封新邮件",
+                subText = null,
+                bigText = null,
+                conversationTitle = null,
+                isGroupConversation = false
+            )
+        )
+        assertEquals(ConversationType.MINI_PROGRAM, mp.conversationType)
+
+        val oa = registry.parse(
+            NotificationSnapshot(
+                packageName = "com.tencent.mobileqq",
+                notificationKey = "q-oa",
+                postedAtMillis = 1_700_000_000_000L,
+                title = "腾讯新闻",
+                text = "晚间要闻推送",
+                subText = null,
+                bigText = null,
+                conversationTitle = null,
+                isGroupConversation = false
+            )
+        )
+        assertEquals(ConversationType.OFFICIAL_ACCOUNT, oa.conversationType)
     }
 }

@@ -57,13 +57,13 @@ data class AiDecisionResponse(
     val completionDeadlineAt: String? = null,
     val interventionDeadlineAt: String? = null,
     val estimatedDurationMinutes: EstimatedDurationMinutes? = null,
-    val preparationRequired: TriState,
-    val confidence: Double,
-    val evidenceIds: List<String>,
-    val deadlineEvidenceIds: List<String>,
-    val resolutionEvidenceIds: List<String>,
+    val preparationRequired: TriState = TriState.UNKNOWN,
+    val confidence: Double = 0.5,
+    val evidenceIds: List<String> = emptyList(),
+    val deadlineEvidenceIds: List<String> = emptyList(),
+    val resolutionEvidenceIds: List<String> = emptyList(),
     val reason: String,
-    val uncertainty: List<String>
+    val uncertainty: List<String> = emptyList()
 )
 
 @Serializable

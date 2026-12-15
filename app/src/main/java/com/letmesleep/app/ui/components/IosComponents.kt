@@ -1,9 +1,25 @@
 package com.letmesleep.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,7 +91,8 @@ fun IosGroupedSection(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            color = IosPalette.GroupedSurface
+            color = IosPalette.GroupedSurface,
+            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.07f))
         ) {
             Column(content = content)
         }
@@ -197,6 +215,7 @@ fun IosSegmentedControl(
             .height(38.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(IosPalette.GroupedSurface)
+            .border(0.5.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(10.dp))
             .padding(3.dp)
     ) {
         val segmentWidth = maxWidth / options.size.coerceAtLeast(1)
@@ -213,6 +232,7 @@ fun IosSegmentedControl(
                 .height(32.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(IosPalette.SegmentedThumb)
+                .border(0.5.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
@@ -277,13 +297,47 @@ fun PrecisionSleepDial(
     tickCount: Int = 60,
     accentColor: Color = IosPalette.AccentBlue,
     interactive: Boolean = true,
+    breathing: Boolean = false,
     onTapCenter: (() -> Unit)? = null,
     onDragProgress: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
     var lastTickIndex by remember { mutableIntStateOf(-1) }
+    var isDragging by remember { mutableStateOf(false) }
+
     val clampedProgress = progress.coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = clampedProgress,
+        animationSpec = if (isDragging) snap() else spring(dampingRatio = 0.78f, stiffness = 320f),
+        label = "dial_progress"
+    )
+    val animatedAccent by animateColorAsState(
+        targetValue = accentColor,
+        animationSpec = tween(260, easing = FastOutSlowInEasing),
+        label = "dial_accent"
+    )
+    val knobScale by animateFloatAsState(
+        targetValue = if (isDragging) 1.24f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
+        label = "knob_scale"
+    )
+
+    val breathAlpha = if (breathing) {
+        val transition = rememberInfiniteTransition(label = "dial_breath")
+        val alpha by transition.animateFloat(
+            initialValue = 0.06f,
+            targetValue = 0.18f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(2800, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "breath_alpha"
+        )
+        alpha
+    } else {
+        0f
+    }
 
     Box(
         modifier = modifier.size(236.dp),
@@ -295,14 +349,17 @@ fun PrecisionSleepDial(
                 .let { base ->
                     if (interactive && onDragProgress != null) {
                         base.pointerInput(tickCount) {
-                            detectDragGestures { change, _ ->
+                            detectDragGestures(
+                                onDragStart = { isDragging = true },
+                                onDragEnd = { isDragging = false },
+                                onDragCancel = { isDragging = false }
+                            ) { change, _ ->
                                 change.consume()
                                 val cx = size.width / 2f
                                 val cy = size.height / 2f
                                 val dx = change.position.x - cx
                                 val dy = change.position.y - cy
                                 val angleRad = atan2(dy.toDouble(), dx.toDouble())
-                                // Map -90 deg (12 o'clock) as 0f clockwise to 1f
                                 var deg = Math.toDegrees(angleRad) + 90.0
                                 if (deg < 0) deg += 360.0
                                 val p = (deg / 360.0).toFloat().coerceIn(0f, 1f)
@@ -323,12 +380,12 @@ fun PrecisionSleepDial(
             val outerRadius = (size.minDimension / 2f) - 18.dp.toPx()
             val center = Offset(size.width / 2f, size.height / 2f)
 
-            // Precision watch-bezel ticks (every 5th tick emphasized per Dinggao spec)
-            val tickOuter = outerRadius + 12.dp.toPx()
+            // Precision watch-bezel ticks cleanly inside the ring (zero collision with arc/knob)
+            val tickOuter = outerRadius - strokePx / 2f - 6.dp.toPx()
             for (i in 0 until tickCount) {
                 val isMajor = i % 5 == 0
                 val angle = (i.toFloat() / tickCount) * 2f * PI.toFloat() - (PI.toFloat() / 2f)
-                val tickLen = if (isMajor) 8.dp.toPx() else 4.dp.toPx()
+                val tickLen = if (isMajor) 6.dp.toPx() else 3.dp.toPx()
                 val startR = tickOuter - tickLen
                 val cosA = cos(angle)
                 val sinA = sin(angle)
@@ -341,6 +398,24 @@ fun PrecisionSleepDial(
                 )
             }
 
+            // Inner hairline ring
+            drawCircle(
+                color = Color.White.copy(alpha = 0.08f),
+                radius = outerRadius - strokePx / 2f,
+                center = center,
+                style = Stroke(width = 0.5.dp.toPx())
+            )
+
+            // Active breathing glow (only when active rest guard is running)
+            if (breathing && breathAlpha > 0f) {
+                drawCircle(
+                    color = animatedAccent.copy(alpha = breathAlpha),
+                    radius = outerRadius,
+                    center = center,
+                    style = Stroke(width = strokePx + 10.dp.toPx())
+                )
+            }
+
             // Track ring
             drawCircle(
                 color = IosPalette.GroupedSurface,
@@ -350,9 +425,9 @@ fun PrecisionSleepDial(
             )
 
             // Active arc
-            val sweep = (clampedProgress * 360f).coerceAtLeast(4f)
+            val sweep = (animatedProgress * 360f).coerceAtLeast(4f)
             drawArc(
-                color = accentColor,
+                color = animatedAccent,
                 startAngle = -90f,
                 sweepAngle = sweep,
                 useCenter = false,
@@ -361,20 +436,26 @@ fun PrecisionSleepDial(
                 style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
 
-            // Draggable knob at end of arc
+            // Machined draggable knob cap
             if (interactive) {
                 val endRad = Math.toRadians((-90f + sweep).toDouble())
                 val knobX = center.x + outerRadius * cos(endRad).toFloat()
                 val knobY = center.y + outerRadius * sin(endRad).toFloat()
+                val knobCenter = Offset(knobX, knobY)
                 drawCircle(
-                    color = Color.White,
-                    radius = 9.dp.toPx(),
-                    center = Offset(knobX, knobY)
+                    color = Color.Black.copy(alpha = 0.40f),
+                    radius = 10.5.dp.toPx() * knobScale,
+                    center = knobCenter
                 )
                 drawCircle(
-                    color = accentColor,
-                    radius = 4.dp.toPx(),
-                    center = Offset(knobX, knobY)
+                    color = Color.White,
+                    radius = 9.dp.toPx() * knobScale,
+                    center = knobCenter
+                )
+                drawCircle(
+                    color = animatedAccent,
+                    radius = 3.5.dp.toPx() * knobScale,
+                    center = knobCenter
                 )
             }
         }
@@ -386,11 +467,28 @@ fun PrecisionSleepDial(
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
-                text = primaryLabel,
-                style = MaterialTheme.typography.displaySmall,
-                color = IosPalette.LabelPrimary
-            )
+            if (isDragging) {
+                Text(
+                    text = primaryLabel,
+                    style = MaterialTheme.typography.displaySmall,
+                    color = IosPalette.LabelPrimary
+                )
+            } else {
+                AnimatedContent(
+                    targetState = primaryLabel,
+                    transitionSpec = {
+                        (fadeIn(tween(160)) + scaleIn(initialScale = 0.96f, animationSpec = spring(0.85f, 450f)))
+                            .togetherWith(fadeOut(tween(100)))
+                    },
+                    label = "dial_primary_text"
+                ) { targetText ->
+                    Text(
+                        text = targetText,
+                        style = MaterialTheme.typography.displaySmall,
+                        color = IosPalette.LabelPrimary
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = secondaryLabel,

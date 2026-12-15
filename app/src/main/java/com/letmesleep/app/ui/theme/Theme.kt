@@ -14,7 +14,7 @@ object IosPalette {
     val GroupedSurface = Color(0xFF1C1C1E)
     val ElevatedSurface = Color(0xFF2C2C2E)
     val SegmentedThumb = Color(0xFF3A3A3C)
-    val Separator = Color(0xFF38383A)
+    val Separator = Color(0xFF545458).copy(alpha = 0.55f)
 
     val AccentBlue = Color(0xFF0A84FF)
     val IceBlue = Color(0xFF38BDF8)
@@ -88,7 +88,8 @@ val LetMeSleepTypography = Typography(
     titleSmall = TextStyle(
         fontSize = 14.sp,
         lineHeight = 19.sp,
-        fontWeight = FontWeight.SemiBold
+        fontWeight = FontWeight.SemiBold,
+        fontFeatureSettings = "tnum"
     ),
     bodyLarge = TextStyle(
         fontSize = 16.sp,
@@ -98,7 +99,8 @@ val LetMeSleepTypography = Typography(
     bodyMedium = TextStyle(
         fontSize = 14.sp,
         lineHeight = 20.sp,
-        fontWeight = FontWeight.Normal
+        fontWeight = FontWeight.Normal,
+        fontFeatureSettings = "tnum"
     ),
     bodySmall = TextStyle(
         fontSize = 12.sp,
@@ -118,7 +120,8 @@ val LetMeSleepTypography = Typography(
     labelSmall = TextStyle(
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        fontWeight = FontWeight.Medium
+        fontWeight = FontWeight.Medium,
+        fontFeatureSettings = "tnum"
     )
 )
 
