@@ -70,7 +70,16 @@ fun InboxScreen(
 
     val timeFormat = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
     val grouped = remember(messages) {
-        messages.groupBy { "${it.sourceApp.displayName} · ${it.conversationLabel}" }
+        messages.groupBy {
+            val typeLabel = when (it.conversationType) {
+                com.letmesleep.app.domain.model.ConversationType.PRIVATE -> "私聊"
+                com.letmesleep.app.domain.model.ConversationType.GROUP -> "群聊"
+                com.letmesleep.app.domain.model.ConversationType.OFFICIAL_ACCOUNT -> "公众号"
+                com.letmesleep.app.domain.model.ConversationType.MINI_PROGRAM -> "小程序/服务"
+                com.letmesleep.app.domain.model.ConversationType.UNKNOWN -> "未知"
+            }
+            "${it.sourceApp.displayName} · ${it.conversationLabel} ($typeLabel)"
+        }
     }
 
     if (confirmClear) {
@@ -146,7 +155,7 @@ fun InboxScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -167,7 +176,7 @@ fun InboxScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {

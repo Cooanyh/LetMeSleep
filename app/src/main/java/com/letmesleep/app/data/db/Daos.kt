@@ -57,6 +57,9 @@ interface NotificationDao {
     @Query("SELECT * FROM sender_aliases")
     fun observeSenderAliases(): Flow<List<SenderAliasEntity>>
 
+    @Query("UPDATE sender_aliases SET userConfirmed = 1, identityConfidence = 'CONFIRMED' WHERE id = :senderId")
+    suspend fun confirmSenderAlias(senderId: String)
+
     @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE fingerprint = :fingerprint AND receivedAtMillis >= :sinceMillis)")
     suspend fun existsRecentFingerprint(fingerprint: String, sinceMillis: Long): Boolean
 
@@ -71,6 +74,9 @@ interface NotificationDao {
 
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY receivedAtMillis DESC LIMIT 10")
     suspend fun getRecentMessagesForConversation(conversationId: String): List<MessageEntity>
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND receivedAtMillis >= :sinceMillis ORDER BY receivedAtMillis DESC LIMIT 10")
+    suspend fun getRecentMessagesForConversationSince(conversationId: String, sinceMillis: Long): List<MessageEntity>
 
     @Query("DELETE FROM messages WHERE receivedAtMillis < :cutoffMillis")
     suspend fun deleteMessagesOlderThan(cutoffMillis: Long)
@@ -131,8 +137,14 @@ interface EventDao {
     @Query("SELECT * FROM events WHERE conversationId = :conversationId AND status IN ('OPEN', 'UPDATED') ORDER BY updatedAtMillis DESC LIMIT 1")
     suspend fun findActiveEventForConversation(conversationId: String): EventEntity?
 
+    @Query("SELECT * FROM events WHERE sessionId = :sessionId AND conversationId = :conversationId AND status IN ('OPEN', 'UPDATED') ORDER BY updatedAtMillis DESC LIMIT 1")
+    suspend fun findActiveEventForSessionConversation(sessionId: String, conversationId: String): EventEntity?
+
     @Query("SELECT * FROM events WHERE id = :id")
     suspend fun getEventById(id: String): EventEntity?
+
+    @Query("SELECT m.* FROM messages m INNER JOIN event_evidences ee ON m.id = ee.messageId WHERE ee.eventId = :eventId ORDER BY m.receivedAtMillis ASC")
+    suspend fun getEvidenceMessagesForEvent(eventId: String): List<MessageEntity>
 
     @Query("SELECT * FROM events WHERE sessionId = :sessionId ORDER BY updatedAtMillis DESC")
     fun observeEventsForSession(sessionId: String): Flow<List<EventEntity>>

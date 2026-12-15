@@ -4,8 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -13,17 +15,24 @@ import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.letmesleep.app.AppContainer
+import com.letmesleep.app.data.db.EventEntity
 import com.letmesleep.app.ui.components.IosGroupedSection
 import com.letmesleep.app.ui.components.IosInsetDivider
 import com.letmesleep.app.ui.components.IosSettingsRow
@@ -32,17 +41,99 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private data class EvidencePreviewItem(
+    val senderLabel: String,
+    val content: String,
+    val timeLabel: String
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BriefingScreen(
     container: AppContainer,
     modifier: Modifier = Modifier
 ) {
     val latestSession by container.database.restSessionDao().observeLatestSession().collectAsState(initial = null)
-    val events by container.database.eventDao().observeRecentEvents().collectAsState(initial = emptyList())
-    val decisions by container.database.eventDao().observeRecentDecisions().collectAsState(initial = emptyList())
-    val gaps by container.database.coverageGapDao().observeRecent().collectAsState(initial = emptyList())
+    val allEvents by container.database.eventDao().observeRecentEvents().collectAsState(initial = emptyList())
+    val allDecisions by container.database.eventDao().observeRecentDecisions().collectAsState(initial = emptyList())
+    val allGaps by container.database.coverageGapDao().observeRecent().collectAsState(initial = emptyList())
+
+    val events = remember(latestSession?.id, allEvents) {
+        val sid = latestSession?.id
+        if (sid == null) allEvents else allEvents.filter { it.sessionId == sid }
+    }
+    val decisions = remember(latestSession?.id, allDecisions) {
+        val sid = latestSession?.id
+        if (sid == null) allDecisions else allDecisions.filter { it.sessionId == sid }
+    }
+    val gaps = remember(latestSession?.id, allGaps) {
+        val sid = latestSession?.id
+        if (sid == null) allGaps else allGaps.filter { it.sessionId == sid }
+    }
+
+    var selectedEvent by remember { mutableStateOf<EventEntity?>(null) }
+    var evidenceItems by remember { mutableStateOf<List<EvidencePreviewItem>>(emptyList()) }
 
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+
+    LaunchedEffect(selectedEvent?.id) {
+        val ev = selectedEvent
+        if (ev == null) {
+            evidenceItems = emptyList()
+        } else {
+            val msgs = container.database.eventDao().getEvidenceMessagesForEvent(ev.id)
+            evidenceItems = msgs.map { m ->
+                EvidencePreviewItem(
+                    senderLabel = m.senderLabel,
+                    content = container.cipher.decrypt(m.contentEncrypted) ?: "(无法解密)",
+                    timeLabel = timeFmt.format(Date(m.receivedAtMillis))
+                )
+            }
+        }
+    }
+
+    if (selectedEvent != null) {
+        val ev = selectedEvent!!
+        ModalBottomSheet(
+            onDismissRequest = { selectedEvent = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = IosPalette.GroupedSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(ev.title, style = MaterialTheme.typography.titleMedium, color = IosPalette.LabelPrimary)
+                Text(
+                    text = "风险 ${ev.risk} · 紧迫度 ${ev.urgency} · 需本人 ${ev.requiresUser} · rev ${ev.revision}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = IosPalette.AccentBlue
+                )
+                ev.completionDeadlineAtIso?.let {
+                    Text("完成截止: $it", style = MaterialTheme.typography.bodySmall, color = IosPalette.Amber)
+                }
+                Text("分析依据: ${ev.reason}", style = MaterialTheme.typography.bodyMedium, color = IosPalette.LabelSecondary)
+
+                IosGroupedSection(header = "原始证据消息 (${evidenceItems.size})") {
+                    if (evidenceItems.isEmpty()) {
+                        IosSettingsRow(title = "暂无关联原始消息")
+                    } else {
+                        evidenceItems.forEachIndexed { idx, item ->
+                            if (idx > 0) IosInsetDivider(startPaddingDp = 16)
+                            IosSettingsRow(
+                                title = item.senderLabel,
+                                subtitle = item.content,
+                                valueText = item.timeLabel
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -109,7 +200,10 @@ fun BriefingScreen(
         }
 
         item {
-            IosGroupedSection(header = "事件与待处理事项 (${events.size})") {
+            IosGroupedSection(
+                header = "事件与待处理事项 (${events.size})",
+                footer = if (events.isNotEmpty()) "点击任意事件可查看关联的原始证据消息" else null
+            ) {
                 if (events.isEmpty()) {
                     IosSettingsRow(title = "暂无事件记录")
                 } else {
@@ -129,7 +223,9 @@ fun BriefingScreen(
                                 "CRITICAL", "HIGH" -> IosPalette.Red
                                 "MEDIUM" -> IosPalette.Amber
                                 else -> IosPalette.LabelSecondary
-                            }
+                            },
+                            showChevron = true,
+                            onClick = { selectedEvent = ev }
                         )
                     }
                 }

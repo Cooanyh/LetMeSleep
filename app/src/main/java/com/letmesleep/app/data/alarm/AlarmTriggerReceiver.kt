@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.letmesleep.app.LetMeSleepApp
@@ -21,26 +22,33 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
 
         when (intent.action) {
             ACTION_TRIGGER_TEST_ALARM -> {
-                app.container.testAlarmController.markFired()
-                app.container.alarmSoundPlayer.startAlarmSound()
-                showAlarmNotificationAndLaunch(
-                    context = context,
-                    notificationId = 2001,
-                    planId = null,
-                    title = "测试唤醒闹钟",
-                    reason = "T0 用户主动触发的真实闹钟测试",
-                    latestSafeWakeAtMillis = null,
-                    repeatCount = 0,
-                    isTest = true
-                )
+                val wl = acquireBriefWakeLock(context)
+                try {
+                    app.container.testAlarmController.markFired()
+                    app.container.alarmSoundPlayer.startAlarmSound()
+                    showAlarmNotificationAndLaunch(
+                        context = context,
+                        notificationId = 2001,
+                        planId = null,
+                        title = "测试唤醒闹钟",
+                        reason = "T0 用户主动触发的真实闹钟测试",
+                        latestSafeWakeAtMillis = null,
+                        repeatCount = 0,
+                        isTest = true
+                    )
+                } finally {
+                    runCatching { if (wl?.isHeld == true) wl.release() }
+                }
             }
             ACTION_TRIGGER_WAKE_PLAN -> {
                 val planId = intent.getStringExtra(EXTRA_PLAN_ID) ?: return
+                val wl = acquireBriefWakeLock(context)
                 val pendingResult = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
                         verifyAndFirePlan(context, app, planId)
                     } finally {
+                        runCatching { if (wl?.isHeld == true) wl.release() }
                         pendingResult.finish()
                     }
                 }
@@ -55,6 +63,9 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
                             val plan = app.container.database.wakePlanDao().getPlanById(planId)
                             if (plan != null) {
                                 app.container.database.wakePlanDao().upsertPlan(plan.copy(state = "ACKNOWLEDGED"))
+                                if (plan.planType == "SESSION_END") {
+                                    app.container.restSessionManager.endActiveSession()
+                                }
                             }
                         } finally {
                             pendingResult.finish()
@@ -165,6 +176,15 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
         val nm = context.getSystemService(NotificationManager::class.java)
         runCatching { nm?.notify(notificationId, notification) }
         runCatching { context.startActivity(fullScreenIntent) }
+    }
+
+    private fun acquireBriefWakeLock(context: Context): PowerManager.WakeLock? {
+        return runCatching {
+            val pm = context.getSystemService(PowerManager::class.java) ?: return null
+            pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "letmesleep:alarm_trigger").apply {
+                acquire(10_000L)
+            }
+        }.getOrNull()
     }
 
     companion object {

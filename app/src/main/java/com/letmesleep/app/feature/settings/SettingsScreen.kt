@@ -8,23 +8,33 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -38,18 +48,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.letmesleep.app.AppContainer
+import com.letmesleep.app.data.ai.AiProviderPresets
 import com.letmesleep.app.data.settings.AppSettings
+import com.letmesleep.app.domain.analysis.ContextMessageSnippet
+import com.letmesleep.app.domain.analysis.EventAnalysisRequest
 import com.letmesleep.app.domain.analysis.UserProfileContext
 import com.letmesleep.app.domain.model.AiProviderStatus
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import com.letmesleep.app.domain.policy.PolicyStrategy
+import com.letmesleep.app.domain.policy.RestMode
+import com.letmesleep.app.domain.scheduling.WakeCalculationConfig
 import com.letmesleep.app.ui.components.CompactStatusBadge
 import com.letmesleep.app.ui.components.IosGroupedSection
 import com.letmesleep.app.ui.components.IosInsetDivider
 import com.letmesleep.app.ui.components.IosSettingsRow
 import com.letmesleep.app.ui.theme.IosPalette
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.util.UUID
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     container: AppContainer,
@@ -59,11 +80,17 @@ fun SettingsScreen(
     val settings by container.settingsRepository.settings.collectAsState(initial = AppSettings())
     val aiStatus by container.aiProvider.status.collectAsState()
 
-    var baseUrl by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf("gpt-4o-mini") }
+    var selectedPreset by remember { mutableStateOf(AiProviderPresets.all.first()) }
+    var baseUrl by remember { mutableStateOf(AiProviderPresets.all.first().baseUrl) }
+    var model by remember { mutableStateOf(AiProviderPresets.all.first().defaultModel) }
     var apiKeyInput by remember { mutableStateOf("") }
     var timeoutSec by remember { mutableStateOf("20") }
     var consentGranted by remember { mutableStateOf(false) }
+
+    var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var showModelSheet by remember { mutableStateOf(false) }
+    var modelSearch by remember { mutableStateOf("") }
+    var fetchingModels by remember { mutableStateOf(false) }
 
     var nightPrep by remember { mutableStateOf("15") }
     var nightBuf by remember { mutableStateOf("15") }
@@ -71,18 +98,28 @@ fun SettingsScreen(
     var napBuf by remember { mutableStateOf("10") }
     var attentionWin by remember { mutableStateOf("60") }
 
+    var rawDaysInput by remember { mutableStateOf("7") }
+    var summaryDaysInput by remember { mutableStateOf("30") }
+
     var profileAliases by remember { mutableStateOf("") }
     var profileGroups by remember { mutableStateOf("") }
     var profileRoles by remember { mutableStateOf("") }
     var profileLocations by remember { mutableStateOf("") }
     var profileExtra by remember { mutableStateOf("") }
 
+    var simMessage by remember { mutableStateOf("副社长: 请A组明天07:00前提交实习表") }
+    var simOutput by remember { mutableStateOf("") }
+    var simRunning by remember { mutableStateOf(false) }
+
     var statusMsg by remember { mutableStateOf("") }
     var confirmWipe by remember { mutableStateOf(false) }
 
     LaunchedEffect(settings) {
-        if (baseUrl.isEmpty() && settings.aiBaseUrl.isNotEmpty()) baseUrl = settings.aiBaseUrl
-        if (settings.aiModel.isNotEmpty()) model = settings.aiModel
+        if (settings.aiBaseUrl.isNotBlank()) {
+            baseUrl = settings.aiBaseUrl
+            selectedPreset = AiProviderPresets.matchByBaseUrl(settings.aiBaseUrl)
+        }
+        if (settings.aiModel.isNotBlank()) model = settings.aiModel
         timeoutSec = settings.aiTimeoutSeconds.toString()
         consentGranted = settings.aiCloudConsentGranted
         nightPrep = settings.nightPrepMinutes.toString()
@@ -90,6 +127,9 @@ fun SettingsScreen(
         napPrep = settings.napPrepMinutes.toString()
         napBuf = settings.napBufferMinutes.toString()
         attentionWin = settings.attentionWindowMinutes.toString()
+        rawDaysInput = settings.rawRetentionDays.toString()
+        summaryDaysInput = settings.summaryRetentionDays.toString()
+
         if (settings.userProfileEncryptedJson.isNotBlank()) {
             val decrypted = container.cipher.decrypt(settings.userProfileEncryptedJson)
             val parsed = decrypted?.let { runCatching { Json.decodeFromString<UserProfileContext>(it) }.getOrNull() }
@@ -99,6 +139,68 @@ fun SettingsScreen(
                 if (profileRoles.isEmpty()) profileRoles = parsed.roles
                 if (profileLocations.isEmpty()) profileLocations = parsed.locations
                 if (profileExtra.isEmpty()) profileExtra = parsed.extraContext
+            }
+        }
+    }
+
+    // Auto-fetch /models when user enters a valid-looking API key (debounced)
+    LaunchedEffect(apiKeyInput, baseUrl) {
+        val trimmedKey = apiKeyInput.trim()
+        if (trimmedKey.length >= 16 && baseUrl.isNotBlank()) {
+            delay(900L)
+            fetchingModels = true
+            val res = container.aiProvider.fetchModels(baseUrl, trimmedKey)
+            fetchingModels = false
+            res.onSuccess { list ->
+                fetchedModels = list
+                if (model.isBlank() || !list.contains(model)) {
+                    model = list.first()
+                }
+                statusMsg = "已自动拉取 ${list.size} 个可用模型，点击模型框可选择"
+            }
+        }
+    }
+
+    if (showModelSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showModelSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = IosPalette.GroupedSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("选择可用模型 (${fetchedModels.size})", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = modelSearch,
+                    onValueChange = { modelSearch = it },
+                    label = { Text("搜索模型名称") },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                val filtered = remember(fetchedModels, modelSearch) {
+                    if (modelSearch.isBlank()) fetchedModels
+                    else fetchedModels.filter { it.contains(modelSearch, ignoreCase = true) }
+                }
+                LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
+                    items(filtered) { itemModel ->
+                        IosSettingsRow(
+                            title = itemModel,
+                            valueText = if (itemModel == model) "当前" else null,
+                            valueColor = IosPalette.AccentBlue,
+                            onClick = {
+                                model = itemModel
+                                showModelSheet = false
+                            }
+                        )
+                        IosInsetDivider(startPaddingDp = 16)
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }
@@ -137,7 +239,7 @@ fun SettingsScreen(
         item {
             Column(modifier = Modifier.padding(horizontal = 4.dp)) {
                 Text("设置", style = MaterialTheme.typography.headlineMedium, color = IosPalette.LabelPrimary)
-                Text("AI 接口、唤醒时间缓冲与本地隐私", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
+                Text("AI 服务商、个人背景、时间缓冲与隐私", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
             }
         }
 
@@ -153,41 +255,63 @@ fun SettingsScreen(
 
         item {
             IosGroupedSection(
-                header = "AI 事件理解服务",
-                footer = "API Key 使用 Android Keystore 硬件加密存储，绝不写入日志或备份。"
+                header = "AI 事件理解服务（热门服务商置顶）",
+                footer = "输入 API Key 后将自动请求 /models 拉取可用模型；API Key 使用 Keystore 加密存储。"
             ) {
                 IosSettingsRow(
                     icon = Icons.Default.AutoAwesome,
                     iconTint = IosPalette.AccentBlue,
                     title = "连接状态",
                     valueText = when (aiStatus) {
-                        AiProviderStatus.CONNECTED -> "已连接"
+                        AiProviderStatus.CONNECTED -> if (consentGranted) "已连接" else "已连接(未开启发送同意)"
                         AiProviderStatus.NOT_CONFIGURED -> "未配置"
                         AiProviderStatus.ERROR -> "异常"
                     },
-                    valueColor = when (aiStatus) {
-                        AiProviderStatus.CONNECTED -> IosPalette.Green
-                        AiProviderStatus.NOT_CONFIGURED -> IosPalette.LabelSecondary
-                        AiProviderStatus.ERROR -> IosPalette.Red
+                    valueColor = when {
+                        aiStatus == AiProviderStatus.CONNECTED && consentGranted -> IosPalette.Green
+                        aiStatus == AiProviderStatus.CONNECTED -> IosPalette.Amber
+                        aiStatus == AiProviderStatus.ERROR -> IosPalette.Red
+                        else -> IosPalette.LabelSecondary
                     }
                 )
                 IosInsetDivider()
+
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(AiProviderPresets.all, key = { it.id }) { preset ->
+                        FilterChip(
+                            selected = selectedPreset.id == preset.id,
+                            onClick = {
+                                selectedPreset = preset
+                                if (!preset.isCustom) {
+                                    baseUrl = preset.baseUrl
+                                    model = preset.defaultModel
+                                }
+                            },
+                            label = { Text(preset.displayName) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = IosPalette.AccentBlue.copy(alpha = 0.22f),
+                                selectedLabelColor = IosPalette.AccentBlue,
+                                containerColor = IosPalette.Black.copy(alpha = 0.4f),
+                                labelColor = IosPalette.LabelSecondary
+                            )
+                        )
+                    }
+                }
+
                 Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedTextField(
                         value = baseUrl,
-                        onValueChange = { baseUrl = it },
-                        label = { Text("Base URL (如 https://api.openai.com/v1)") },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = model,
-                        onValueChange = { model = it },
-                        label = { Text("模型名称") },
+                        onValueChange = {
+                            baseUrl = it
+                            selectedPreset = AiProviderPresets.matchByBaseUrl(it)
+                        },
+                        label = { Text("Base URL") },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
@@ -195,12 +319,49 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = apiKeyInput,
                         onValueChange = { apiKeyInput = it },
-                        label = { Text(if (settings.aiApiKeyEncrypted.isNotBlank()) "API Key（已加密保存，留空不变）" else "API Key") },
+                        label = { Text(if (settings.aiApiKeyEncrypted.isNotBlank()) "API Key（已加密保存，输入新Key将自动拉取模型）" else "API Key（输入后自动拉取模型）") },
                         visualTransformation = PasswordVisualTransformation(),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = model,
+                            onValueChange = { model = it },
+                            label = { Text("模型名称") },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        Button(
+                            onClick = {
+                                if (fetchedModels.isNotEmpty() && apiKeyInput.isBlank()) {
+                                    showModelSheet = true
+                                } else {
+                                    scope.launch {
+                                        fetchingModels = true
+                                        val res = container.aiProvider.fetchModels(baseUrl, apiKeyInput.takeIf { it.isNotBlank() })
+                                        fetchingModels = false
+                                        res.fold(
+                                            onSuccess = { list ->
+                                                fetchedModels = list
+                                                showModelSheet = true
+                                            },
+                                            onFailure = { err ->
+                                                statusMsg = "拉取模型失败: ${err.message}"
+                                            }
+                                        )
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = IosPalette.ElevatedSurface),
+                            modifier = Modifier.padding(top = 6.dp)
+                        ) {
+                            Text(if (fetchingModels) "拉取中" else "选模型")
+                        }
+                    }
                     OutlinedTextField(
                         value = timeoutSec,
                         onValueChange = { timeoutSec = it.filter(Char::isDigit) },
@@ -213,6 +374,7 @@ fun SettingsScreen(
                 IosInsetDivider(startPaddingDp = 16)
                 IosSettingsRow(
                     title = "允许向上述地址发送最少上下文",
+                    subtitle = if (!consentGranted) "未开启时所有消息将走本地兜底，不请求云端 AI" else null,
                     trailing = {
                         Switch(
                             checked = consentGranted,
@@ -244,7 +406,7 @@ fun SettingsScreen(
                                     consentGranted = consentGranted
                                 )
                                 apiKeyInput = ""
-                                statusMsg = "AI 配置已保存"
+                                statusMsg = if (consentGranted) "AI 配置已保存" else "AI 配置已保存（注意：尚未开启发送同意开关）"
                             }
                         },
                         shape = RoundedCornerShape(12.dp),
@@ -254,16 +416,113 @@ fun SettingsScreen(
                         onClick = {
                             scope.launch {
                                 statusMsg = "正在测试连接..."
-                                val res = container.aiProvider.testConnection()
+                                val encryptedKey = if (apiKeyInput.isNotBlank()) {
+                                    container.cipher.encrypt(apiKeyInput.trim())
+                                } else {
+                                    null
+                                }
+                                container.settingsRepository.updateAiConfig(
+                                    baseUrl = baseUrl,
+                                    model = model,
+                                    apiKeyEncrypted = encryptedKey,
+                                    timeoutSeconds = timeoutSec.toIntOrNull() ?: 20,
+                                    consentGranted = consentGranted
+                                )
+                                val res = container.aiProvider.testConnectionWithInputs(baseUrl, model, apiKeyInput.takeIf { it.isNotBlank() })
+                                if (apiKeyInput.isNotBlank()) apiKeyInput = ""
                                 statusMsg = res.fold(
-                                    onSuccess = { "测试通过: $it" },
+                                    onSuccess = {
+                                        if (consentGranted) "测试通过: $it"
+                                        else "测试通过: $it（请开启上方发送同意开关以启用云端分析）"
+                                    },
                                     onFailure = { "连接失败: ${it.message}" }
                                 )
                             }
                         },
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = IosPalette.ElevatedSurface)
-                    ) { Text("测试连接") }
+                    ) { Text("保存并测试") }
+                }
+            }
+        }
+
+        item {
+            IosGroupedSection(
+                header = "模拟消息测试 (AI + 唤醒计算)",
+                footer = "使用当前 AI 配置与个人背景对一条测试消息进行全链路试算，不触发真实闹钟。"
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = simMessage,
+                        onValueChange = { simMessage = it },
+                        label = { Text("模拟消息正文") },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2
+                    )
+                    Button(
+                        enabled = !simRunning && simMessage.isNotBlank(),
+                        onClick = {
+                            scope.launch {
+                                simRunning = true
+                                val zone = ZoneId.systemDefault()
+                                val profile = UserProfileContext(
+                                    aliases = profileAliases.trim(),
+                                    groups = profileGroups.trim(),
+                                    roles = profileRoles.trim(),
+                                    locations = profileLocations.trim(),
+                                    extraContext = profileExtra.trim()
+                                )
+                                val req = EventAnalysisRequest(
+                                    requestId = UUID.randomUUID().toString(),
+                                    sessionId = "dry-run",
+                                    eventId = "dry-event",
+                                    eventRevision = 1,
+                                    currentTimeIso = OffsetDateTime.now(zone).toString(),
+                                    zoneId = zone.id,
+                                    restMode = RestMode.NIGHT,
+                                    plannedEndTimeIso = null,
+                                    appliedStrategy = PolicyStrategy.SMART,
+                                    conversationLabel = "模拟群聊",
+                                    messages = listOf(
+                                        ContextMessageSnippet(
+                                            messageId = "m-dry-1",
+                                            senderLabel = "测试发信人",
+                                            content = simMessage,
+                                            receivedAtIso = OffsetDateTime.now(zone).toString()
+                                        )
+                                    ),
+                                    userProfile = profile
+                                )
+                                val outcome = container.aggregationEngine.evaluate(
+                                    request = req,
+                                    currentRevisionProvider = { 1 },
+                                    priorRisk = null,
+                                    reliableNormalWakeAt = null,
+                                    wakeConfig = WakeCalculationConfig(
+                                        preparationMinutes = nightPrep.toIntOrNull() ?: 15,
+                                        safetyBufferMinutes = nightBuf.toIntOrNull() ?: 15,
+                                        attentionWindowMinutes = attentionWin.toIntOrNull() ?: 60
+                                    )
+                                )
+                                simRunning = false
+                                simOutput = "模型=${outcome.modelUsed} | 校验=${outcome.validationStatus}\n" +
+                                    "需本人=${outcome.decision.requiresUser} | 风险=${outcome.decision.risk} | 紧迫=${outcome.decision.urgency}\n" +
+                                    "决策=${outcome.wakeResult?.action?.name} | ${outcome.wakeResult?.explanation.orEmpty()}"
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
+                        Text(if (simRunning) "试算中..." else "运行模拟分析")
+                    }
+                    if (simOutput.isNotEmpty()) {
+                        Text(simOutput, style = MaterialTheme.typography.bodySmall, color = IosPalette.IceBlue)
+                    }
                 }
             }
         }
@@ -411,12 +670,47 @@ fun SettingsScreen(
 
         item {
             IosGroupedSection(header = "隐私与数据保留") {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = rawDaysInput,
+                            onValueChange = { rawDaysInput = it.filter(Char::isDigit) },
+                            label = { Text("原文保留天数") },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = summaryDaysInput,
+                            onValueChange = { summaryDaysInput = it.filter(Char::isDigit) },
+                            label = { Text("摘要保留天数") },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                container.settingsRepository.updateRetention(
+                                    rawDays = rawDaysInput.toIntOrNull() ?: 7,
+                                    summaryDays = summaryDaysInput.toIntOrNull() ?: 30
+                                )
+                                container.dataRetentionManager.purgeExpiredData()
+                                statusMsg = "保留策略已更新并清理过期数据"
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("保存并立即清理过期数据") }
+                }
+                IosInsetDivider(startPaddingDp = 16)
                 IosSettingsRow(
                     icon = Icons.Default.Lock,
                     iconTint = IosPalette.Green,
-                    title = "自动清理策略",
-                    subtitle = "默认保留原文 ${settings.rawRetentionDays} 天 · 摘要 ${settings.summaryRetentionDays} 天",
-                    valueText = "无遥测"
+                    title = "遥测与备份隔离",
+                    valueText = "无遥测 / 已禁备份"
                 )
                 IosInsetDivider()
                 IosSettingsRow(

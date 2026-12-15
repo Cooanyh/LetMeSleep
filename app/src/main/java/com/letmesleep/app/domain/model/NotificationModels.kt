@@ -14,6 +14,8 @@ enum class SourceApp(val displayName: String, val packageNames: Set<String>) {
 enum class ConversationType {
     GROUP,
     PRIVATE,
+    OFFICIAL_ACCOUNT,
+    MINI_PROGRAM,
     UNKNOWN
 }
 

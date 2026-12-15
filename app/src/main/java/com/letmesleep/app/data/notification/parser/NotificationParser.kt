@@ -15,7 +15,7 @@ interface NotificationParser {
 }
 
 class WeChatNotificationParser : NotificationParser {
-    override val parserVersion: String = "wechat-v2"
+    override val parserVersion: String = "wechat-v3"
 
     override fun supports(packageName: String): Boolean = packageName == "com.tencent.mm"
 
@@ -37,13 +37,24 @@ class WeChatNotificationParser : NotificationParser {
         val convTitle = snapshot.conversationTitle?.trim()?.takeIf { it.isNotEmpty() }
         val cleanedTitle = stripUnreadPrefix(rawTitle)
 
+        val isMiniProgram = WECHAT_MINI_PROGRAM_MARKERS.any {
+            cleanedTitle.contains(it) || effectiveBody.contains(it)
+        }
+        val isOfficialAccount = !isMiniProgram && WECHAT_OFFICIAL_MARKERS.any {
+            cleanedTitle.contains(it) || effectiveBody.contains(it)
+        }
+
         // Detect group vs private (supports single un-folded group message like "发信人: 内容")
-        val isGroup = snapshot.isGroupConversation ||
-            convTitle != null ||
-            GROUP_PREFIX_REGEX.containsMatchIn(rawTitle) ||
-            (!isHiddenPlaceholder && hasLikelySenderPrefix(effectiveBody))
+        val isGroup = !isMiniProgram && !isOfficialAccount && (
+            snapshot.isGroupConversation ||
+                convTitle != null ||
+                GROUP_PREFIX_REGEX.containsMatchIn(rawTitle) ||
+                (!isHiddenPlaceholder && hasLikelySenderPrefix(effectiveBody))
+            )
 
         val (conversationType, conversationLabel) = when {
+            isMiniProgram -> ConversationType.MINI_PROGRAM to (cleanedTitle.ifEmpty { "微信服务通知/小程序" })
+            isOfficialAccount -> ConversationType.OFFICIAL_ACCOUNT to (cleanedTitle.ifEmpty { "微信公众号/订阅号" })
             isGroup && convTitle != null -> ConversationType.GROUP to stripUnreadPrefix(convTitle)
             isGroup && cleanedTitle.isNotEmpty() -> ConversationType.GROUP to cleanedTitle
             cleanedTitle.isNotEmpty() -> ConversationType.PRIVATE to cleanedTitle
@@ -66,7 +77,7 @@ class WeChatNotificationParser : NotificationParser {
                 finalContent = effectiveBody.substring(colonIdx + 1).trim()
                 senderConfidence = IdentityConfidence.INFERRED
             }
-        } else if (conversationType == ConversationType.PRIVATE && cleanedTitle.isNotEmpty()) {
+        } else if (conversationType in setOf(ConversationType.PRIVATE, ConversationType.OFFICIAL_ACCOUNT, ConversationType.MINI_PROGRAM) && cleanedTitle.isNotEmpty()) {
             senderLabel = cleanedTitle
             senderConfidence = IdentityConfidence.INFERRED
         }
@@ -106,6 +117,12 @@ class WeChatNotificationParser : NotificationParser {
 
     companion object {
         private val GROUP_PREFIX_REGEX = Regex("""^\[\d+条\]\s*""")
+        private val WECHAT_MINI_PROGRAM_MARKERS = listOf(
+            "服务通知", "[小程序]", "小程序", "微信支付", "群待办", "微信运动", "服务消息"
+        )
+        private val WECHAT_OFFICIAL_MARKERS = listOf(
+            "订阅号消息", "订阅号", "公众号", "微信团队", "腾讯新闻"
+        )
         private val HIDDEN_PATTERNS = listOf(
             Regex("""^你收到了一条微信消息$"""),
             Regex("""^\d+个联系人发来\d+条消息$"""),
@@ -115,7 +132,7 @@ class WeChatNotificationParser : NotificationParser {
 }
 
 class QqNotificationParser : NotificationParser {
-    override val parserVersion: String = "qq-v1"
+    override val parserVersion: String = "qq-v2"
 
     override fun supports(packageName: String): Boolean =
         packageName == "com.tencent.mobileqq" || packageName == "com.tencent.tim"
@@ -132,13 +149,24 @@ class QqNotificationParser : NotificationParser {
         val convTitle = snapshot.conversationTitle?.trim()?.takeIf { it.isNotEmpty() }
         val cleanedTitle = stripUnreadPrefix(rawTitle)
 
+        val isMiniProgram = QQ_MINI_PROGRAM_MARKERS.any {
+            cleanedTitle.contains(it) || effectiveBody.contains(it)
+        }
+        val isOfficialAccount = !isMiniProgram && QQ_OFFICIAL_MARKERS.any {
+            cleanedTitle.contains(it) || effectiveBody.contains(it)
+        }
+
         // QQ group notifications often format title as "群名" and text as "发信人: 消息" or title "群名(人数)"
-        val isGroup = snapshot.isGroupConversation ||
-            convTitle != null ||
-            QQ_GROUP_COUNT_REGEX.containsMatchIn(cleanedTitle) ||
-            (indexOfSenderColon(effectiveBody) in 1..31 && !isHiddenPlaceholder)
+        val isGroup = !isMiniProgram && !isOfficialAccount && (
+            snapshot.isGroupConversation ||
+                convTitle != null ||
+                QQ_GROUP_COUNT_REGEX.containsMatchIn(cleanedTitle) ||
+                (!isHiddenPlaceholder && hasLikelySenderPrefix(effectiveBody))
+            )
 
         val (conversationType, conversationLabel) = when {
+            isMiniProgram -> ConversationType.MINI_PROGRAM to (cleanedTitle.ifEmpty { "QQ小程序/服务通知" })
+            isOfficialAccount -> ConversationType.OFFICIAL_ACCOUNT to (cleanedTitle.ifEmpty { "QQ公众号/服务号" })
             isGroup && convTitle != null -> ConversationType.GROUP to stripUnreadPrefix(convTitle)
             isGroup && cleanedTitle.isNotEmpty() -> ConversationType.GROUP to cleanedTitle
             cleanedTitle.isNotEmpty() -> ConversationType.PRIVATE to cleanedTitle
@@ -159,7 +187,7 @@ class QqNotificationParser : NotificationParser {
                 finalContent = effectiveBody.substring(colonIdx + 1).trim()
                 senderConfidence = IdentityConfidence.INFERRED
             }
-        } else if (conversationType == ConversationType.PRIVATE && cleanedTitle.isNotEmpty()) {
+        } else if (conversationType in setOf(ConversationType.PRIVATE, ConversationType.OFFICIAL_ACCOUNT, ConversationType.MINI_PROGRAM) && cleanedTitle.isNotEmpty()) {
             senderLabel = cleanedTitle
             senderConfidence = IdentityConfidence.INFERRED
         }
@@ -199,6 +227,12 @@ class QqNotificationParser : NotificationParser {
 
     companion object {
         private val QQ_GROUP_COUNT_REGEX = Regex("""\(\d+\)$""")
+        private val QQ_MINI_PROGRAM_MARKERS = listOf(
+            "QQ小程序", "[小程序]", "服务通知", "QQ钱包", "QQ邮箱提醒"
+        )
+        private val QQ_OFFICIAL_MARKERS = listOf(
+            "订阅号", "公众号", "服务号", "腾讯新闻", "QQ看点"
+        )
         private val HIDDEN_PATTERNS = listOf(
             Regex("""^你有\d+条新消息$"""),
             Regex("""^QQ收到新消息$""")

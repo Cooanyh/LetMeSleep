@@ -3,6 +3,7 @@ package com.letmesleep.app.ui.components
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
+import com.letmesleep.app.ui.theme.IosPalette
 import java.util.concurrent.ConcurrentHashMap
 
 private object AppIconMemoryCache {
@@ -54,7 +56,7 @@ fun AppIconImage(
         }
     }
 
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(percent = 22)
     if (iconBitmap != null) {
         Image(
             bitmap = iconBitmap,
@@ -63,6 +65,7 @@ fun AppIconImage(
             modifier = modifier
                 .size(size)
                 .clip(shape)
+                .border(0.5.dp, Color.White.copy(alpha = 0.12f), shape)
         )
     } else {
         Box(

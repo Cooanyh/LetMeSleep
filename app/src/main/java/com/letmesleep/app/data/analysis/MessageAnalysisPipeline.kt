@@ -91,7 +91,7 @@ class MessageAnalysisPipeline(
             rules = rules
         )
 
-        val existingEvent = eventDao.findActiveEventForConversation(conv.id)
+        val existingEvent = eventDao.findActiveEventForSessionConversation(activeSession.id, conv.id)
         val eventId = existingEvent?.id ?: UUID.randomUUID().toString()
         val newRevision = (existingEvent?.revision ?: 0) + 1
         val nowMillis = System.currentTimeMillis()
@@ -124,7 +124,7 @@ class MessageAnalysisPipeline(
             )
         )
 
-        val convMessages = notificationDao.getRecentMessagesForConversation(conv.id)
+        val convMessages = notificationDao.getRecentMessagesForConversationSince(conv.id, activeSession.startAtMillis)
             .sortedBy { it.receivedAtMillis }
         val zone = ZoneId.systemDefault()
         val snippets = convMessages.map { msg ->

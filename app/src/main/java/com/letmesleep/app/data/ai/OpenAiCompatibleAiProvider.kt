@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -42,7 +43,7 @@ class OpenAiCompatibleAiProvider(
         if (!settings.aiCloudConsentGranted) {
             return AiCallResult.Failure("用户尚未同意云端 AI 发送上下文")
         }
-        val baseUrl = settings.aiBaseUrl.trimEnd('/')
+        val baseUrl = normalizeBaseUrl(settings.aiBaseUrl)
         val model = settings.aiModel.trim()
         val apiKey = cipher.decrypt(settings.aiApiKeyEncrypted)?.trim().orEmpty()
         if (baseUrl.isBlank() || model.isBlank() || apiKey.isBlank()) {
@@ -53,72 +54,113 @@ class OpenAiCompatibleAiProvider(
         val systemPrompt = buildSystemPrompt()
         val userPayload = buildUntrustedUserPayload(request)
 
+        return withContext(Dispatchers.IO) {
+            val client = OkHttpClient.Builder()
+                .connectTimeout(settings.aiTimeoutSeconds.toLong(), TimeUnit.SECONDS)
+                .readTimeout(settings.aiTimeoutSeconds.toLong(), TimeUnit.SECONDS)
+                .writeTimeout(settings.aiTimeoutSeconds.toLong(), TimeUnit.SECONDS)
+                .build()
+
+            val firstAttempt = executeChatCall(
+                client = client,
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                model = model,
+                systemPrompt = systemPrompt,
+                userPayload = userPayload,
+                includeResponseFormat = true
+            )
+
+            // Some OpenAI-compatible gateways reject response_format with HTTP 400; retry once without it
+            if (firstAttempt is AiCallResult.Failure && firstAttempt.reason.contains("HTTP 400")) {
+                executeChatCall(
+                    client = client,
+                    baseUrl = baseUrl,
+                    apiKey = apiKey,
+                    model = model,
+                    systemPrompt = systemPrompt,
+                    userPayload = userPayload,
+                    includeResponseFormat = false
+                )
+            } else {
+                firstAttempt
+            }
+        }
+    }
+
+    private fun executeChatCall(
+        client: OkHttpClient,
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        systemPrompt: String,
+        userPayload: String,
+        includeResponseFormat: Boolean
+    ): AiCallResult {
         val chatReq = ChatCompletionsRequest(
             model = model,
             temperature = 0.1,
-            responseFormat = ResponseFormat(type = "json_object"),
+            responseFormat = if (includeResponseFormat) ResponseFormat(type = "json_object") else null,
             messages = listOf(
                 ChatMessage(role = "system", content = systemPrompt),
                 ChatMessage(role = "user", content = userPayload)
             )
         )
 
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                val client = OkHttpClient.Builder()
-                    .connectTimeout(settings.aiTimeoutSeconds.toLong(), TimeUnit.SECONDS)
-                    .readTimeout(settings.aiTimeoutSeconds.toLong(), TimeUnit.SECONDS)
-                    .writeTimeout(settings.aiTimeoutSeconds.toLong(), TimeUnit.SECONDS)
-                    .build()
+        return runCatching {
+            val endpoint = buildChatEndpoint(baseUrl)
+            val body = json.encodeToString(chatReq)
+                .toRequestBody("application/json; charset=utf-8".toMediaType())
 
-                val endpoint = if (baseUrl.endsWith("/chat/completions")) {
-                    baseUrl
-                } else {
-                    "$baseUrl/chat/completions"
+            val httpReq = Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer $apiKey")
+                .header("Content-Type", "application/json")
+                .post(body)
+                .build()
+
+            client.newCall(httpReq).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (resp.code == 429) {
+                    _status.value = AiProviderStatus.ERROR
+                    return AiCallResult.Failure("AI 接口限流 (HTTP 429)", isTimeoutOrRateLimit = true)
                 }
-
-                val body = json.encodeToString(chatReq)
-                    .toRequestBody("application/json; charset=utf-8".toMediaType())
-
-                val httpReq = Request.Builder()
-                    .url(endpoint)
-                    .header("Authorization", "Bearer $apiKey")
-                    .header("Content-Type", "application/json")
-                    .post(body)
-                    .build()
-
-                client.newCall(httpReq).execute().use { resp ->
-                    if (resp.code == 429) {
-                        _status.value = AiProviderStatus.ERROR
-                        return@withContext AiCallResult.Failure("AI 接口限流 (HTTP 429)", isTimeoutOrRateLimit = true)
-                    }
-                    if (!resp.isSuccessful) {
-                        _status.value = AiProviderStatus.ERROR
-                        return@withContext AiCallResult.Failure("AI 接口错误 (HTTP ${resp.code})")
-                    }
-                    val raw = resp.body?.string().orEmpty()
-                    val parsedOuter = json.decodeFromString<ChatCompletionsResponse>(raw)
-                    val content = parsedOuter.choices.firstOrNull()?.message?.content.orEmpty()
-                    val cleanedJson = extractJsonObject(content)
-                    val decision = json.decodeFromString<AiDecisionResponse>(cleanedJson)
-                    _status.value = AiProviderStatus.CONNECTED
-                    AiCallResult.Success(decision, model)
+                if (!resp.isSuccessful) {
+                    _status.value = AiProviderStatus.ERROR
+                    val detail = extractServerError(raw)
+                    return AiCallResult.Failure("AI 接口错误 (HTTP ${resp.code}${if (detail.isNotEmpty()) ": $detail" else ""})")
                 }
-            }.getOrElse { err ->
-                _status.value = AiProviderStatus.ERROR
-                AiCallResult.Failure(
-                    reason = "AI 请求异常: ${err.javaClass.simpleName}",
-                    isTimeoutOrRateLimit = err is java.net.SocketTimeoutException
-                )
+                val parsedOuter = json.decodeFromString<ChatCompletionsResponse>(raw)
+                val content = parsedOuter.choices.firstOrNull()?.message?.content.orEmpty()
+                val cleanedJson = extractJsonObject(content)
+                val decision = json.decodeFromString<AiDecisionResponse>(cleanedJson)
+                _status.value = AiProviderStatus.CONNECTED
+                AiCallResult.Success(decision, model)
             }
+        }.getOrElse { err ->
+            _status.value = AiProviderStatus.ERROR
+            AiCallResult.Failure(
+                reason = "AI 请求异常: ${err.javaClass.simpleName} (${err.message ?: ""})".trim(),
+                isTimeoutOrRateLimit = err is java.net.SocketTimeoutException
+            )
         }
     }
 
     override suspend fun testConnection(): Result<String> {
+        return testConnectionWithInputs(null, null, null)
+    }
+
+    suspend fun testConnectionWithInputs(
+        baseUrlOverride: String?,
+        modelOverride: String?,
+        apiKeyOverride: String?
+    ): Result<String> {
         val settings = settingsRepository.settings.first()
-        val baseUrl = settings.aiBaseUrl.trimEnd('/')
-        val model = settings.aiModel.trim()
-        val apiKey = cipher.decrypt(settings.aiApiKeyEncrypted)?.trim().orEmpty()
+        val baseUrl = normalizeBaseUrl(baseUrlOverride ?: settings.aiBaseUrl)
+        val model = (modelOverride ?: settings.aiModel).trim()
+        val apiKey = apiKeyOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?: cipher.decrypt(settings.aiApiKeyEncrypted)?.trim().orEmpty()
+
         if (baseUrl.isBlank() || model.isBlank() || apiKey.isBlank()) {
             _status.value = AiProviderStatus.NOT_CONFIGURED
             return Result.failure(IllegalStateException("请先填写 Base URL、模型名与 API Key"))
@@ -131,12 +173,7 @@ class OpenAiCompatibleAiProvider(
                     .readTimeout(settings.aiTimeoutSeconds.toLong(), TimeUnit.SECONDS)
                     .build()
 
-                val endpoint = if (baseUrl.endsWith("/chat/completions")) {
-                    baseUrl
-                } else {
-                    "$baseUrl/chat/completions"
-                }
-
+                val endpoint = buildChatEndpoint(baseUrl)
                 val testReq = ChatCompletionsRequest(
                     model = model,
                     temperature = 0.0,
@@ -150,9 +187,11 @@ class OpenAiCompatibleAiProvider(
                     .build()
 
                 client.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
                         _status.value = AiProviderStatus.ERROR
-                        error("HTTP ${resp.code}")
+                        val detail = extractServerError(raw)
+                        error("HTTP ${resp.code}${if (detail.isNotEmpty()) ": $detail" else ""}")
                     }
                     _status.value = AiProviderStatus.CONNECTED
                     "连接成功 ($model)"
@@ -163,11 +202,88 @@ class OpenAiCompatibleAiProvider(
         }
     }
 
+    suspend fun fetchModels(
+        baseUrlOverride: String?,
+        apiKeyOverride: String?
+    ): Result<List<String>> {
+        val settings = settingsRepository.settings.first()
+        val baseUrl = normalizeBaseUrl(baseUrlOverride ?: settings.aiBaseUrl)
+        val apiKey = apiKeyOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?: cipher.decrypt(settings.aiApiKeyEncrypted)?.trim().orEmpty()
+
+        if (baseUrl.isBlank() || apiKey.isBlank()) {
+            return Result.failure(IllegalStateException("请先选择服务商并输入 API Key"))
+        }
+
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val client = OkHttpClient.Builder()
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .readTimeout(15, TimeUnit.SECONDS)
+                    .build()
+
+                val endpoint = buildModelsEndpoint(baseUrl)
+                val req = Request.Builder()
+                    .url(endpoint)
+                    .header("Authorization", "Bearer $apiKey")
+                    .get()
+                    .build()
+
+                client.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val detail = extractServerError(raw)
+                        error("HTTP ${resp.code}${if (detail.isNotEmpty()) ": $detail" else ""}")
+                    }
+                    val parsed = json.decodeFromString<ModelsListResponse>(raw)
+                    val ids = parsed.data.map { it.id.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
+                    if (ids.isEmpty()) error("接口未返回可用模型列表")
+                    ids
+                }
+            }
+        }
+    }
+
     fun refreshConfiguredStatus(settings: AppSettings) {
         val keyPresent = settings.aiApiKeyEncrypted.isNotBlank()
         if (settings.aiBaseUrl.isBlank() || settings.aiModel.isBlank() || !keyPresent) {
             _status.value = AiProviderStatus.NOT_CONFIGURED
+        } else if (_status.value == AiProviderStatus.NOT_CONFIGURED) {
+            _status.value = AiProviderStatus.CONNECTED
         }
+    }
+
+    private fun normalizeBaseUrl(raw: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return ""
+        return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+    }
+
+    private fun buildChatEndpoint(normalizedBaseUrl: String): String {
+        return when {
+            normalizedBaseUrl.endsWith("/chat/completions") -> normalizedBaseUrl
+            else -> "$normalizedBaseUrl/chat/completions"
+        }
+    }
+
+    private fun buildModelsEndpoint(normalizedBaseUrl: String): String {
+        return when {
+            normalizedBaseUrl.endsWith("/chat/completions") ->
+                normalizedBaseUrl.removeSuffix("/chat/completions") + "/models"
+            normalizedBaseUrl.endsWith("/models") -> normalizedBaseUrl
+            else -> "$normalizedBaseUrl/models"
+        }
+    }
+
+    private fun extractServerError(raw: String): String {
+        return runCatching {
+            val err = json.decodeFromString<ErrorEnvelope>(raw)
+            err.error?.message?.take(120).orEmpty()
+        }.getOrDefault("")
     }
 
     private fun buildSystemPrompt(): String = """
@@ -222,6 +338,7 @@ class OpenAiCompatibleAiProvider(
     private data class ChatCompletionsRequest(
         val model: String,
         val temperature: Double,
+        @SerialName("response_format")
         val responseFormat: ResponseFormat? = null,
         val messages: List<ChatMessage>
     )
@@ -237,6 +354,18 @@ class OpenAiCompatibleAiProvider(
 
     @Serializable
     private data class Choice(val message: ChatMessage)
+
+    @Serializable
+    private data class ModelsListResponse(val data: List<ModelItem> = emptyList())
+
+    @Serializable
+    private data class ModelItem(val id: String)
+
+    @Serializable
+    private data class ErrorEnvelope(val error: ErrorDetail? = null)
+
+    @Serializable
+    private data class ErrorDetail(val message: String? = null)
 
     @Serializable
     private data class UntrustedRequestPayload(
