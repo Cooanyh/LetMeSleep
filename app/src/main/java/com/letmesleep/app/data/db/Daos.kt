@@ -31,6 +31,12 @@ interface RestSessionDao {
     @Query("SELECT * FROM rest_sessions WHERE startAtMillis >= :sinceMillis ORDER BY startAtMillis DESC")
     suspend fun getSessionsSince(sinceMillis: Long): List<RestSessionEntity>
 
+    @Query("SELECT * FROM rest_sessions WHERE actualEndAtMillis IS NOT NULL ORDER BY actualEndAtMillis DESC LIMIT 1")
+    suspend fun getLastEndedSession(): RestSessionEntity?
+
+    @Query("SELECT * FROM rest_sessions WHERE state IN ('COMPLETED', 'DEGRADED', 'FAILED') ORDER BY startAtMillis DESC LIMIT :limit")
+    suspend fun getRecentEndedSessions(limit: Int = 20): List<RestSessionEntity>
+
     @Query("DELETE FROM rest_sessions WHERE startAtMillis < :cutoffMillis AND state IN ('COMPLETED', 'FAILED')")
     suspend fun deleteOlderThan(cutoffMillis: Long)
 
@@ -128,6 +134,15 @@ interface NotificationDao {
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND receivedAtMillis >= :sinceMillis ORDER BY receivedAtMillis DESC LIMIT 10")
     suspend fun getRecentMessagesForConversationSince(conversationId: String, sinceMillis: Long): List<MessageEntity>
 
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND receivedAtMillis >= :sinceMillis ORDER BY receivedAtMillis DESC LIMIT :limit")
+    suspend fun getMessagesForConversationSince(conversationId: String, sinceMillis: Long, limit: Int = 50): List<MessageEntity>
+
+    @Query("SELECT * FROM messages WHERE id IN (:ids)")
+    suspend fun getMessagesByIds(ids: List<String>): List<MessageEntity>
+
+    @Query("SELECT * FROM messages WHERE receivedAtMillis >= :sinceMillis ORDER BY receivedAtMillis DESC LIMIT :limit")
+    suspend fun getMessagesSince(sinceMillis: Long, limit: Int = 200): List<MessageEntity>
+
     @Query("SELECT COUNT(*) FROM messages WHERE receivedAtMillis >= :sinceMillis")
     suspend fun countMessagesSince(sinceMillis: Long): Int
 
@@ -208,6 +223,12 @@ interface EventDao {
     @Query("SELECT * FROM events WHERE sessionId = :sessionId ORDER BY updatedAtMillis DESC")
     fun observeEventsForSession(sessionId: String): Flow<List<EventEntity>>
 
+    @Query("SELECT * FROM events WHERE sessionId = :sessionId ORDER BY updatedAtMillis DESC")
+    suspend fun getEventsForSessionSync(sessionId: String): List<EventEntity>
+
+    @Query("SELECT * FROM events WHERE updatedAtMillis >= :sinceMillis ORDER BY updatedAtMillis DESC LIMIT :limit")
+    suspend fun getEventsSince(sinceMillis: Long, limit: Int = 200): List<EventEntity>
+
     @Query("SELECT * FROM events ORDER BY updatedAtMillis DESC LIMIT 100")
     fun observeRecentEvents(): Flow<List<EventEntity>>
 
@@ -216,6 +237,9 @@ interface EventDao {
 
     @Query("SELECT * FROM decision_logs WHERE sessionId = :sessionId ORDER BY createdAtMillis DESC")
     fun observeDecisionsForSession(sessionId: String): Flow<List<DecisionLogEntity>>
+
+    @Query("SELECT * FROM decision_logs WHERE sessionId = :sessionId ORDER BY createdAtMillis ASC")
+    suspend fun getDecisionsForSessionSync(sessionId: String): List<DecisionLogEntity>
 
     @Query("SELECT * FROM decision_logs WHERE createdAtMillis >= :sinceMillis ORDER BY createdAtMillis DESC")
     suspend fun getDecisionsSince(sinceMillis: Long): List<DecisionLogEntity>
@@ -310,11 +334,26 @@ interface AnalysisTaskDao {
     @Query("SELECT * FROM analysis_tasks WHERE messageId = :messageId LIMIT 1")
     suspend fun getByMessageId(messageId: String): AnalysisTaskEntity?
 
-    @Query("SELECT * FROM analysis_tasks WHERE state IN ('PENDING', 'RUNNING') ORDER BY priority DESC, createdAtMillis ASC LIMIT :limit")
-    suspend fun getRecoverableTasks(limit: Int = 128): List<AnalysisTaskEntity>
+    @Query("SELECT * FROM analysis_tasks WHERE state IN ('PENDING', 'RUNNING') ORDER BY priority DESC, createdAtMillis ASC, messageId ASC LIMIT :limit")
+    suspend fun getRecoverableTasks(limit: Int = 500): List<AnalysisTaskEntity>
 
-    @Query("SELECT * FROM analysis_tasks WHERE state = 'PENDING' AND conversationId = :conversationId ORDER BY createdAtMillis ASC")
+    @Query("SELECT * FROM analysis_tasks WHERE state = 'PENDING' AND (nextRetryAtMillis IS NULL OR nextRetryAtMillis <= :nowMillis) ORDER BY priority DESC, createdAtMillis ASC, messageId ASC LIMIT :limit")
+    suspend fun getDuePendingTasks(nowMillis: Long, limit: Int = 128): List<AnalysisTaskEntity>
+
+    @Query("SELECT MIN(nextRetryAtMillis) FROM analysis_tasks WHERE state = 'PENDING' AND nextRetryAtMillis IS NOT NULL")
+    suspend fun getNextRetryTimeMillis(): Long?
+
+    @Query("SELECT COUNT(*) FROM analysis_tasks WHERE state = 'PENDING'")
+    suspend fun countPendingTasks(): Int
+
+    @Query("UPDATE analysis_tasks SET state = 'RUNNING', updatedAtMillis = :nowMillis WHERE messageId = :messageId AND state = 'PENDING' AND (nextRetryAtMillis IS NULL OR nextRetryAtMillis <= :nowMillis)")
+    suspend fun claimPendingTask(messageId: String, nowMillis: Long): Int
+
+    @Query("SELECT * FROM analysis_tasks WHERE state = 'PENDING' AND conversationId = :conversationId ORDER BY createdAtMillis ASC, messageId ASC")
     suspend fun getPendingForConversation(conversationId: String): List<AnalysisTaskEntity>
+
+    @Query("SELECT * FROM analysis_tasks WHERE ((:sessionId IS NULL AND sessionId IS NULL) OR sessionId = :sessionId) AND conversationId = :conversationId AND state = 'PENDING' ORDER BY createdAtMillis ASC, messageId ASC")
+    suspend fun getPendingForSessionConversation(sessionId: String?, conversationId: String): List<AnalysisTaskEntity>
 
     @Query("UPDATE analysis_tasks SET state = :state, attempts = :attempts, lastError = :lastError, updatedAtMillis = :updatedAtMillis WHERE messageId = :messageId")
     suspend fun updateStatus(
@@ -324,6 +363,20 @@ interface AnalysisTaskDao {
         lastError: String?,
         updatedAtMillis: Long
     )
+
+    @Query("UPDATE analysis_tasks SET state = :state, attempts = :attempts, lastError = :lastError, nextRetryAtMillis = :nextRetryAtMillis, mergedIntoMessageId = :mergedIntoMessageId, updatedAtMillis = :updatedAtMillis WHERE messageId = :messageId")
+    suspend fun updateTaskState(
+        messageId: String,
+        state: String,
+        attempts: Int,
+        lastError: String?,
+        nextRetryAtMillis: Long?,
+        mergedIntoMessageId: String?,
+        updatedAtMillis: Long
+    )
+
+    @Query("UPDATE analysis_tasks SET state = 'EXPIRED', lastError = :reason, nextRetryAtMillis = NULL, updatedAtMillis = :updatedAtMillis WHERE sessionId = :sessionId AND state IN ('PENDING', 'RUNNING')")
+    suspend fun expireTasksForSession(sessionId: String, reason: String, updatedAtMillis: Long)
 
     @Query("SELECT COUNT(*) FROM analysis_tasks WHERE sessionId = :sessionId AND state IN ('PENDING', 'RUNNING')")
     fun observePendingCountForSession(sessionId: String): Flow<Int>
@@ -335,6 +388,42 @@ interface AnalysisTaskDao {
     suspend fun deleteOlderThan(cutoffMillis: Long)
 
     @Query("DELETE FROM analysis_tasks")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface PersistentFollowUpDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: PersistentFollowUpEntity)
+
+    @Query("SELECT * FROM persistent_followups ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, COALESCE(deadlineAtMillis, 9223372036854775807) ASC, updatedAtMillis DESC")
+    fun observeAll(): Flow<List<PersistentFollowUpEntity>>
+
+    @Query("SELECT * FROM persistent_followups WHERE status = 'ACTIVE' ORDER BY COALESCE(deadlineAtMillis, 9223372036854775807) ASC")
+    fun observeActive(): Flow<List<PersistentFollowUpEntity>>
+
+    @Query("SELECT * FROM persistent_followups WHERE status = 'ACTIVE' ORDER BY COALESCE(deadlineAtMillis, 9223372036854775807) ASC")
+    suspend fun getActive(): List<PersistentFollowUpEntity>
+
+    @Query("SELECT * FROM persistent_followups WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): PersistentFollowUpEntity?
+
+    @Query("SELECT * FROM persistent_followups WHERE sourceEventId = :eventId LIMIT 1")
+    suspend fun getBySourceEventId(eventId: String): PersistentFollowUpEntity?
+
+    @Query("UPDATE persistent_followups SET status = :status, updatedAtMillis = :updatedAtMillis WHERE id = :id")
+    suspend fun updateStatus(id: String, status: String, updatedAtMillis: Long)
+
+    @Query("UPDATE persistent_followups SET deadlineAtIso = :deadlineAtIso, deadlineAtMillis = :deadlineAtMillis, updatedAtMillis = :updatedAtMillis WHERE id = :id")
+    suspend fun updateDeadline(id: String, deadlineAtIso: String?, deadlineAtMillis: Long?, updatedAtMillis: Long)
+
+    @Query("UPDATE persistent_followups SET status = 'EXPIRED', updatedAtMillis = :updatedAtMillis WHERE status = 'ACTIVE' AND deadlineAtMillis IS NOT NULL AND deadlineAtMillis < :nowMillis")
+    suspend fun expirePastDeadlines(nowMillis: Long, updatedAtMillis: Long)
+
+    @Query("DELETE FROM persistent_followups WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM persistent_followups")
     suspend fun deleteAll()
 }
 

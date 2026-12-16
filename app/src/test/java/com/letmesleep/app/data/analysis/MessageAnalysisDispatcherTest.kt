@@ -128,10 +128,30 @@ class MessageAnalysisDispatcherTest {
                 override suspend fun insertIfAbsent(task: AnalysisTaskEntity): Long = 1L
                 override suspend fun getByMessageId(messageId: String) = tasks[messageId]
                 override suspend fun getRecoverableTasks(limit: Int) = tasks.values.filter { it.state in setOf("PENDING", "RUNNING") }
+                override suspend fun getDuePendingTasks(nowMillis: Long, limit: Int) =
+                    tasks.values.filter { it.state == "PENDING" && (it.nextRetryAtMillis == null || it.nextRetryAtMillis!! <= nowMillis) }
+                        .sortedWith(compareByDescending<AnalysisTaskEntity> { it.priority }.thenBy { it.createdAtMillis }.thenBy { it.messageId })
+                        .take(limit)
+                override suspend fun getNextRetryTimeMillis() =
+                    tasks.values.filter { it.state == "PENDING" && it.nextRetryAtMillis != null }.minOfOrNull { it.nextRetryAtMillis!! }
+                override suspend fun countPendingTasks() = tasks.values.count { it.state == "PENDING" }
+                override suspend fun claimPendingTask(messageId: String, nowMillis: Long): Int {
+                    val t = tasks[messageId] ?: return 0
+                    if (t.state == "PENDING" && (t.nextRetryAtMillis == null || t.nextRetryAtMillis!! <= nowMillis)) {
+                        tasks[messageId] = t.copy(state = "RUNNING", updatedAtMillis = nowMillis)
+                        return 1
+                    }
+                    return 0
+                }
                 override suspend fun getPendingForConversation(conversationId: String) = emptyList<AnalysisTaskEntity>()
+                override suspend fun getPendingForSessionConversation(sessionId: String?, conversationId: String) = emptyList<AnalysisTaskEntity>()
                 override suspend fun updateStatus(messageId: String, state: String, attempts: Int, lastError: String?, updatedAtMillis: Long) {
                     tasks[messageId]?.let { tasks[messageId] = it.copy(state = state, attempts = attempts, lastError = lastError, updatedAtMillis = updatedAtMillis) }
                 }
+                override suspend fun updateTaskState(messageId: String, state: String, attempts: Int, lastError: String?, nextRetryAtMillis: Long?, mergedIntoMessageId: String?, updatedAtMillis: Long) {
+                    tasks[messageId]?.let { tasks[messageId] = it.copy(state = state, attempts = attempts, lastError = lastError, nextRetryAtMillis = nextRetryAtMillis, mergedIntoMessageId = mergedIntoMessageId, updatedAtMillis = updatedAtMillis) }
+                }
+                override suspend fun expireTasksForSession(sessionId: String, reason: String, updatedAtMillis: Long) = Unit
                 override fun observePendingCountForSession(sessionId: String): Flow<Int> = flowOf(0)
                 override fun observeFailedCountForSession(sessionId: String): Flow<Int> = flowOf(0)
                 override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
@@ -146,6 +166,8 @@ class MessageAnalysisDispatcherTest {
                 override fun observeRecentSessions(limit: Int): Flow<List<RestSessionEntity>> = flowOf(listOf(active))
                 override suspend fun getById(id: String) = if (id == "s-active") active else null
                 override suspend fun getSessionsSince(sinceMillis: Long) = listOf(active)
+                override suspend fun getLastEndedSession(): RestSessionEntity? = null
+                override suspend fun getRecentEndedSessions(limit: Int): List<RestSessionEntity> = emptyList()
                 override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
                 override suspend fun deleteAll() = Unit
                 override suspend fun recordAiCallOutcome(sessionId: String, requests: Int, successes: Int, failures: Int, timeouts: Int, retries: Int, fallbacks: Int, promptTokens: Int?, completionTokens: Int?, totalTokens: Int?) = Unit
@@ -191,10 +213,26 @@ class MessageAnalysisDispatcherTest {
                 override suspend fun insertIfAbsent(task: AnalysisTaskEntity): Long = 1L
                 override suspend fun getByMessageId(messageId: String) = tasks[messageId]
                 override suspend fun getRecoverableTasks(limit: Int) = emptyList<AnalysisTaskEntity>()
+                override suspend fun getDuePendingTasks(nowMillis: Long, limit: Int) = emptyList<AnalysisTaskEntity>()
+                override suspend fun getNextRetryTimeMillis(): Long? = null
+                override suspend fun countPendingTasks(): Int = 0
+                override suspend fun claimPendingTask(messageId: String, nowMillis: Long): Int {
+                    val t = tasks[messageId] ?: return 0
+                    if (t.state == "PENDING") {
+                        tasks[messageId] = t.copy(state = "RUNNING", updatedAtMillis = nowMillis)
+                        return 1
+                    }
+                    return 0
+                }
                 override suspend fun getPendingForConversation(conversationId: String) = emptyList<AnalysisTaskEntity>()
+                override suspend fun getPendingForSessionConversation(sessionId: String?, conversationId: String) = emptyList<AnalysisTaskEntity>()
                 override suspend fun updateStatus(messageId: String, state: String, attempts: Int, lastError: String?, updatedAtMillis: Long) {
                     tasks[messageId]?.let { tasks[messageId] = it.copy(state = state, attempts = attempts, lastError = lastError, updatedAtMillis = updatedAtMillis) }
                 }
+                override suspend fun updateTaskState(messageId: String, state: String, attempts: Int, lastError: String?, nextRetryAtMillis: Long?, mergedIntoMessageId: String?, updatedAtMillis: Long) {
+                    tasks[messageId]?.let { tasks[messageId] = it.copy(state = state, attempts = attempts, lastError = lastError, nextRetryAtMillis = nextRetryAtMillis, mergedIntoMessageId = mergedIntoMessageId, updatedAtMillis = updatedAtMillis) }
+                }
+                override suspend fun expireTasksForSession(sessionId: String, reason: String, updatedAtMillis: Long) = Unit
                 override fun observePendingCountForSession(sessionId: String): Flow<Int> = flowOf(0)
                 override fun observeFailedCountForSession(sessionId: String): Flow<Int> = flowOf(0)
                 override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit

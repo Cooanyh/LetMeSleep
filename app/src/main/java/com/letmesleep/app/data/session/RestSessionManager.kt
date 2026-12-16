@@ -41,7 +41,8 @@ class RestSessionManager(
     private val stateMachine: RestSessionStateMachine = RestSessionStateMachine(),
     private val settingsRepository: AppSettingsRepository? = null,
     private val alarmExecutionTracker: AlarmExecutionTracker? = null,
-    private val healthProvider: (suspend (AppDndRuleStatus) -> SystemHealthSnapshot)? = null
+    private val healthProvider: (suspend (AppDndRuleStatus) -> SystemHealthSnapshot)? = null,
+    private val onSessionEnded: (suspend (sessionId: String) -> Unit)? = null
 ) {
     suspend fun startSession(
         mode: RestMode,
@@ -204,6 +205,7 @@ class RestSessionManager(
                 actualEndAtMillis = System.currentTimeMillis()
             )
         )
+        onSessionEnded?.invoke(active.id)
         if (active.watchIntentOneTime) {
             settingsRepository?.clearWatchIntentIfOneTime()
         }

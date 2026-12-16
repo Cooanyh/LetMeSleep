@@ -13,7 +13,8 @@ data class WakeCalculationConfig(
     val preparationMinutes: Int,
     val safetyBufferMinutes: Int,
     val attentionWindowMinutes: Int = 60,
-    val defaultUnknownDurationMinutes: Int = 30
+    val defaultUnknownDurationMinutes: Int = 30,
+    val commuteMinutes: Int = 0
 )
 
 enum class WakeAction {
@@ -31,7 +32,8 @@ data class WakeCalculationInput(
     val interventionDeadlineAt: OffsetDateTime?,
     val estimatedDurationMaxMinutes: Int?,
     val reliableNormalWakeAt: Instant?,
-    val config: WakeCalculationConfig
+    val config: WakeCalculationConfig,
+    val requiresTravel: Boolean = false
 )
 
 data class WakeCalculationResult(
@@ -76,12 +78,14 @@ class WakeTimeCalculator(
         }
 
         val prep = Duration.ofMinutes(input.config.preparationMinutes.toLong())
+        val commuteMin = if (input.requiresTravel && input.config.commuteMinutes > 0) input.config.commuteMinutes else 0
+        val commute = Duration.ofMinutes(commuteMin.toLong())
         val buffer = Duration.ofMinutes(input.config.safetyBufferMinutes.toLong())
         val effectiveDurationMin = input.estimatedDurationMaxMinutes ?: input.config.defaultUnknownDurationMinutes
         val duration = Duration.ofMinutes(effectiveDurationMin.toLong())
 
-        val s1: Instant? = input.completionDeadlineAt?.toInstant()?.minus(duration)?.minus(prep)?.minus(buffer)
-        val s2: Instant? = input.interventionDeadlineAt?.toInstant()?.minus(prep)?.minus(buffer)
+        val s1: Instant? = input.completionDeadlineAt?.toInstant()?.minus(duration)?.minus(prep)?.minus(commute)?.minus(buffer)
+        val s2: Instant? = input.interventionDeadlineAt?.toInstant()?.minus(prep)?.minus(commute)?.minus(buffer)
 
         val latestSafe: Instant? = when {
             s1 != null && s2 != null -> if (s1.isBefore(s2)) s1 else s2
@@ -100,6 +104,15 @@ class WakeTimeCalculator(
                     withinAttentionWindow = false,
                     highlightInBriefing = true,
                     explanation = "可稍后处理的事项且无早于计划起床的截止时间，延后至计划起床 (${formatLocal(normalWake)}) 后在简报突出提示。"
+                )
+            } else if (input.urgency == EventUrgency.CAN_WAIT && normalWake == null) {
+                WakeCalculationResult(
+                    action = WakeAction.IGNORE_TO_SUMMARY,
+                    targetWakeAt = null,
+                    latestSafeWakeAt = null,
+                    withinAttentionWindow = false,
+                    highlightInBriefing = input.requiresUser != TriState.NO,
+                    explanation = "当前为自然醒模式且无明确截止时间，事项可稍后处理，不编造闹钟，已归入休息摘要并在醒后突出提示。"
                 )
             } else if (input.requiresUser == TriState.YES && input.risk == EventRisk.HIGH) {
                 WakeCalculationResult(
@@ -158,13 +171,14 @@ class WakeTimeCalculator(
             )
         }
 
+        val commuteDesc = if (commuteMin > 0) "、通勤(${commuteMin}分钟)" else ""
         return WakeCalculationResult(
             action = WakeAction.SCHEDULE_WAKE,
             targetWakeAt = latestSafe,
             latestSafeWakeAt = latestSafe,
             withinAttentionWindow = withinAttention,
             highlightInBriefing = true,
-            explanation = "按截止时间扣除耗时上界(${effectiveDurationMin}分钟)、准备(${input.config.preparationMinutes}分钟)与缓冲(${input.config.safetyBufferMinutes}分钟)，计划于 ${formatLocal(latestSafe)} 唤醒。"
+            explanation = "按截止时间扣除耗时上界(${effectiveDurationMin}分钟)、准备(${input.config.preparationMinutes}分钟)${commuteDesc}与缓冲(${input.config.safetyBufferMinutes}分钟)，计划于 ${formatLocal(latestSafe)} 唤醒。"
         )
     }
 }

@@ -87,7 +87,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.letmesleep.app.AppContainer
 import com.letmesleep.app.R
 import com.letmesleep.app.data.db.RestSessionEntity
+import com.letmesleep.app.data.session.PreSleepCheckItem
 import com.letmesleep.app.data.settings.AppSettings
+import com.letmesleep.app.domain.scheduling.WakeCalculationConfig
 import com.letmesleep.app.domain.model.AiProviderStatus
 import com.letmesleep.app.domain.model.GuardReadinessState
 import com.letmesleep.app.domain.model.ListenerConnectionState
@@ -156,6 +158,12 @@ fun HomeScreen(
     val conversations by remember(container) {
         container.database.notificationDao().observeConversations()
     }.collectAsState(initial = emptyList())
+    val allFollowUps by remember(container) {
+        container.database.persistentFollowUpDao().observeAll()
+    }.collectAsState(initial = emptyList())
+    val activeFollowUps = remember(allFollowUps) {
+        allFollowUps.filter { it.status == "ACTIVE" }
+    }
     val queueState by container.messageAnalysisDispatcher.queueState.collectAsState()
     val lastCapturedAtMillis by container.listenerConnectionTracker.lastCapturedAtMillis.collectAsState()
 
@@ -218,6 +226,8 @@ fun HomeScreen(
     var showTimeSheet by remember { mutableStateOf(false) }
     var showNapSheet by remember { mutableStateOf(false) }
     var showWatchSheet by remember { mutableStateOf(false) }
+    var showPreSleepSheet by remember { mutableStateOf(false) }
+    var confirmedPreSleepItems by remember { mutableStateOf<List<PreSleepCheckItem>>(emptyList()) }
     var showConfirmSheet by remember { mutableStateOf(false) }
     var expandLiveCenter by remember { mutableStateOf(false) }
     var actionFeedback by remember { mutableStateOf("") }
@@ -360,10 +370,19 @@ fun HomeScreen(
                             valueColor = IosPalette.Amber
                         )
                     }
+                    if (confirmedPreSleepItems.isNotEmpty()) {
+                        IosInsetDivider(startPaddingDp = 16)
+                        IosSettingsRow(
+                            title = "睡前检查带入",
+                            valueText = "${confirmedPreSleepItems.size} 项事项",
+                            valueColor = IosPalette.IceBlue
+                        )
+                    }
                 }
                 Button(
                     onClick = {
                         showConfirmSheet = false
+                        val pendingConfirmed = confirmedPreSleepItems
                         scope.launch {
                             val plannedEnd = when (selectedMode) {
                                 RestMode.NIGHT -> if (nightManualEnd) null else nextOccurrenceMillis(nightWakeHour, nightWakeMinute)
@@ -374,6 +393,22 @@ fun HomeScreen(
                                 requestedGuardMode = selectedGuard,
                                 plannedEndAtMillis = plannedEnd
                             )
+                            res.onSuccess { startedSession ->
+                                if (pendingConfirmed.isNotEmpty()) {
+                                    val wakeCfg = if (selectedMode == RestMode.NIGHT) {
+                                        WakeCalculationConfig(settings.nightPrepMinutes, settings.nightBufferMinutes, settings.attentionWindowMinutes)
+                                    } else {
+                                        WakeCalculationConfig(settings.napPrepMinutes, settings.napBufferMinutes, settings.attentionWindowMinutes)
+                                    }
+                                    container.preSleepCheckRepository.applyConfirmedItemsToSession(
+                                        session = startedSession,
+                                        confirmedItems = pendingConfirmed,
+                                        wakeConfig = wakeCfg,
+                                        restSessionManager = container.restSessionManager
+                                    )
+                                    confirmedPreSleepItems = emptyList()
+                                }
+                            }
                             actionFeedback = res.fold(
                                 onSuccess = {
                                     "已启动${UiFormatters.formatRestMode(it.mode)}（${UiFormatters.formatGuardMode(it.guardMode)}）"
@@ -392,6 +427,32 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(14.dp))
             }
         }
+    }
+
+    if (showPreSleepSheet) {
+        val previewPlannedEnd = when (selectedMode) {
+            RestMode.NIGHT -> if (nightManualEnd) null else nextOccurrenceMillis(nightWakeHour, nightWakeMinute)
+            RestMode.NAP -> System.currentTimeMillis() + napDurationMin * 60_000L
+        }
+        PreSleepCheckSheet(
+            container = container,
+            settings = settings,
+            plannedEndAtMillis = previewPlannedEnd,
+            selectedMode = selectedMode,
+            allFollowUps = allFollowUps,
+            initialSelectedIds = confirmedPreSleepItems.map { it.itemId }.toSet(),
+            onConfirmSelection = { chosen ->
+                confirmedPreSleepItems = chosen
+                showPreSleepSheet = false
+                showConfirmSheet = true
+            },
+            onSkipAndProceed = {
+                confirmedPreSleepItems = emptyList()
+                showPreSleepSheet = false
+                showConfirmSheet = true
+            },
+            onDismiss = { showPreSleepSheet = false }
+        )
     }
 
     if (showWatchSheet) {
@@ -605,7 +666,7 @@ fun HomeScreen(
                                 color = IosPalette.LabelPrimary
                             )
                             Text(
-                                text = if (activeSession != null) "正在为你过滤干扰并评估紧急事件" else "你负责休息，我负责留意世界",
+                                text = if (activeSession != null) "正在值守中" else "你负责休息，我负责留意世界",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = IosPalette.LabelSecondary
                             )
@@ -779,12 +840,14 @@ fun HomeScreen(
                                     IosInsetDivider()
                                     IosSettingsRow(
                                         title = "AI 服务与分析队列",
-                                        valueText = when (aiStatus) {
-                                            AiProviderStatus.CONNECTED -> "已连接"
-                                            AiProviderStatus.NOT_CONFIGURED -> "未配置(本地兜底)"
-                                            AiProviderStatus.ERROR -> "异常(本地兜底)"
+                                        valueText = when {
+                                            queueState.queueSaturated -> "积压排队中"
+                                            aiStatus == AiProviderStatus.CONNECTED -> "已连接"
+                                            aiStatus == AiProviderStatus.NOT_CONFIGURED -> "未配置(本地兜底)"
+                                            else -> "异常(本地兜底)"
                                         },
-                                        subtitle = "已分析事件 $analyzedCount · 队列等待 ${queueState.pendingCount + queueState.runningCount} · 失败/降级 ${queueState.failedCount + fallbackCount}"
+                                        valueColor = if (queueState.queueSaturated) IosPalette.Amber else IosPalette.LabelSecondary,
+                                        subtitle = "已分析事件 $analyzedCount · 等待 ${queueState.pendingCount + queueState.runningCount} · 队列积压 ${queueState.backlogCount} · 失败/降级 ${queueState.failedCount + fallbackCount}"
                                     )
                                     IosInsetDivider()
                                     val latestValidPlan = activeSessionPlans.firstOrNull()
@@ -1087,11 +1150,26 @@ fun HomeScreen(
                                 icon = Icons.Default.AutoAwesome,
                                 iconTint = if (settings.watchIntentText.isNotBlank()) IosPalette.Amber else IosPalette.LabelTertiary,
                                 title = "等待特定消息",
-                                subtitle = settings.watchIntentText.ifBlank { "可选：输入睡前挂念的通知或事项" },
+                                subtitle = settings.watchIntentText.ifBlank { null },
                                 valueText = if (settings.watchIntentText.isNotBlank()) "已设置" else "未设置",
                                 valueColor = if (settings.watchIntentText.isNotBlank()) IosPalette.Amber else IosPalette.LabelSecondary,
                                 showChevron = true,
                                 onClick = { showWatchSheet = true }
+                            )
+                            IosInsetDivider()
+                            IosSettingsRow(
+                                icon = Icons.Default.NotificationsActive,
+                                iconTint = if (confirmedPreSleepItems.isNotEmpty() || activeFollowUps.isNotEmpty()) IosPalette.IceBlue else IosPalette.LabelTertiary,
+                                title = "睡前检查",
+                                subtitle = when {
+                                    confirmedPreSleepItems.isNotEmpty() -> "已选 ${confirmedPreSleepItems.size} 项带入本次值守"
+                                    activeFollowUps.isNotEmpty() -> "${activeFollowUps.size} 项持续关注待评估"
+                                    else -> null
+                                },
+                                valueText = if (confirmedPreSleepItems.isNotEmpty()) "${confirmedPreSleepItems.size} 项" else "检查",
+                                valueColor = if (confirmedPreSleepItems.isNotEmpty()) IosPalette.Green else IosPalette.IceBlue,
+                                showChevron = true,
+                                onClick = { showPreSleepSheet = true }
                             )
                             IosInsetDivider()
                             Column(

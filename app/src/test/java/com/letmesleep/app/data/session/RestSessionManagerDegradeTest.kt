@@ -52,6 +52,8 @@ class RestSessionManagerDegradeTest {
         override suspend fun getById(id: String): RestSessionEntity? = sessions[id]
         override suspend fun getSessionsSince(sinceMillis: Long): List<RestSessionEntity> =
             sessions.values.filter { it.startAtMillis >= sinceMillis }
+        override suspend fun getLastEndedSession(): RestSessionEntity? = null
+        override suspend fun getRecentEndedSessions(limit: Int): List<RestSessionEntity> = emptyList()
         override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
         override suspend fun deleteAll() { sessions.clear() }
         override suspend fun recordAiCallOutcome(
@@ -109,9 +111,12 @@ class RestSessionManagerDegradeTest {
         override suspend fun getEventById(id: String): EventEntity? = null
         override suspend fun getEvidenceMessagesForEvent(eventId: String): List<MessageEntity> = emptyList()
         override fun observeEventsForSession(sessionId: String): Flow<List<EventEntity>> = flowOf(emptyList())
+        override suspend fun getEventsForSessionSync(sessionId: String): List<EventEntity> = emptyList()
+        override suspend fun getEventsSince(sinceMillis: Long, limit: Int): List<EventEntity> = emptyList()
         override fun observeRecentEvents(): Flow<List<EventEntity>> = flowOf(emptyList())
         override fun observeRecentDecisions(): Flow<List<DecisionLogEntity>> = flowOf(emptyList())
         override fun observeDecisionsForSession(sessionId: String): Flow<List<DecisionLogEntity>> = flowOf(emptyList())
+        override suspend fun getDecisionsForSessionSync(sessionId: String): List<DecisionLogEntity> = emptyList()
         override suspend fun getDecisionsSince(sinceMillis: Long): List<DecisionLogEntity> = emptyList()
         override suspend fun deleteDecisionsOlderThan(cutoffMillis: Long) = Unit
         override suspend fun deleteEventsOlderThan(cutoffMillis: Long) = Unit

@@ -1,12 +1,29 @@
 package com.letmesleep.app.data.alarm
 
+import androidx.room.withTransaction
 import com.letmesleep.app.data.db.AlarmExecutionDao
 import com.letmesleep.app.data.db.AlarmExecutionRecordEntity
-import java.util.UUID
+import com.letmesleep.app.data.db.LetMeSleepDatabase
+import com.letmesleep.app.domain.security.SensitiveTextRedactor
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class AlarmExecutionTracker(
-    private val dao: AlarmExecutionDao
+    private val dao: AlarmExecutionDao,
+    private val database: LetMeSleepDatabase? = null
 ) {
+    private val mutex = Mutex()
+
+    private suspend fun <T> runSerializedTransaction(block: suspend () -> T): T {
+        return mutex.withLock {
+            if (database != null) {
+                database.withTransaction { block() }
+            } else {
+                block()
+            }
+        }
+    }
+
     suspend fun recordRegistered(
         sessionId: String?,
         planId: String,
@@ -16,25 +33,54 @@ class AlarmExecutionTracker(
         scheduleSuccess: Boolean,
         failureReason: String? = null,
         nowMillis: Long = System.currentTimeMillis()
-    ) {
+    ) = runSerializedTransaction {
         val existing = dao.getLatestForPlan(planId, revision)
-        val record = (existing ?: AlarmExecutionRecordEntity(
-            id = UUID.randomUUID().toString(),
-            sessionId = sessionId,
-            planId = planId,
-            revision = revision,
-            planType = planType,
-            createdAtMillis = nowMillis,
-            targetAtMillis = targetAtMillis,
-            status = STATUS_REGISTERED,
-            updatedAtMillis = nowMillis
-        )).copy(
-            scheduleSuccess = scheduleSuccess,
-            status = if (scheduleSuccess) STATUS_REGISTERED else STATUS_FAILED,
-            terminationReason = if (scheduleSuccess) null else failureReason?.take(160),
-            updatedAtMillis = nowMillis
+        val safeFailure = failureReason?.let { SensitiveTextRedactor.redact(it).take(160) }
+        if (existing == null) {
+            dao.upsert(
+                AlarmExecutionRecordEntity(
+                    id = recordId(planId, revision),
+                    sessionId = sessionId,
+                    planId = planId,
+                    revision = revision,
+                    planType = planType,
+                    createdAtMillis = nowMillis,
+                    targetAtMillis = targetAtMillis,
+                    scheduleSuccess = scheduleSuccess,
+                    status = if (scheduleSuccess) STATUS_REGISTERED else STATUS_FAILED,
+                    terminationReason = if (scheduleSuccess) null else safeFailure,
+                    updatedAtMillis = nowMillis,
+                    scheduledAtMillis = nowMillis
+                )
+            )
+            return@runSerializedTransaction
+        }
+
+        // Preserve terminal or post-trigger states; only allow FAILED pre-trigger schedule retry -> REGISTERED
+        val canUpdateStatus = existing.status !in TERMINAL_STATES &&
+            existing.status !in POST_TRIGGER_STATES &&
+            (existing.status != STATUS_FAILED || existing.callbackArrivedAtMillis == null)
+
+        val nextStatus = if (canUpdateStatus) {
+            if (scheduleSuccess) STATUS_REGISTERED else STATUS_FAILED
+        } else {
+            existing.status
+        }
+        val nextTermination = if (canUpdateStatus) {
+            if (scheduleSuccess) null else safeFailure
+        } else {
+            existing.terminationReason
+        }
+        dao.upsert(
+            existing.copy(
+                sessionId = existing.sessionId ?: sessionId,
+                scheduleSuccess = scheduleSuccess,
+                scheduledAtMillis = existing.scheduledAtMillis ?: nowMillis,
+                status = nextStatus,
+                terminationReason = nextTermination,
+                updatedAtMillis = maxOf(existing.updatedAtMillis, nowMillis)
+            )
         )
-        dao.upsert(record)
     }
 
     suspend fun recordSystemTriggered(
@@ -45,10 +91,10 @@ class AlarmExecutionTracker(
         targetAtMillis: Long = 0L,
         screenInteractive: Boolean? = null,
         nowMillis: Long = System.currentTimeMillis()
-    ) {
+    ) = runSerializedTransaction {
         val existing = dao.getLatestForPlan(planId, revision)
         val base = existing ?: AlarmExecutionRecordEntity(
-            id = UUID.randomUUID().toString(),
+            id = recordId(planId, revision),
             sessionId = sessionId,
             planId = planId,
             revision = revision,
@@ -64,13 +110,23 @@ class AlarmExecutionTracker(
             false -> "NON_INTERACTIVE"
             null -> "UNKNOWN"
         }
+        val resolvedScreenState = if (base.screenStateAtTrigger != "UNKNOWN") {
+            base.screenStateAtTrigger
+        } else {
+            screenState
+        }
+        val preserveStatus = base.status in TERMINAL_STATES ||
+            base.status == STATUS_AUDIO_PLAYED ||
+            base.status == STATUS_FAILED
+
         dao.upsert(
             base.copy(
+                sessionId = base.sessionId ?: sessionId,
                 callbackArrivedAtMillis = base.callbackArrivedAtMillis ?: nowMillis,
                 actualDelayMillis = base.actualDelayMillis ?: delay,
-                screenStateAtTrigger = screenState,
-                status = if (base.status in TERMINAL_OR_HIGHER_THAN_TRIGGERED) base.status else STATUS_SYSTEM_TRIGGERED,
-                updatedAtMillis = nowMillis
+                screenStateAtTrigger = resolvedScreenState,
+                status = if (preserveStatus) base.status else STATUS_SYSTEM_TRIGGERED,
+                updatedAtMillis = maxOf(base.updatedAtMillis, nowMillis)
             )
         )
     }
@@ -78,13 +134,26 @@ class AlarmExecutionTracker(
     suspend fun recordForegroundServiceStarted(
         planId: String,
         revision: Int,
-        nowMillis: Long = System.currentTimeMillis()
-    ) {
-        val existing = dao.getLatestForPlan(planId, revision) ?: return
+        nowMillis: Long = System.currentTimeMillis(),
+        sessionId: String? = null,
+        planType: String = "EVENT_WAKE",
+        targetAtMillis: Long = 0L
+    ) = runSerializedTransaction {
+        val existing = dao.getLatestForPlan(planId, revision) ?: AlarmExecutionRecordEntity(
+            id = recordId(planId, revision),
+            sessionId = sessionId,
+            planId = planId,
+            revision = revision,
+            planType = planType,
+            createdAtMillis = nowMillis,
+            targetAtMillis = targetAtMillis,
+            status = STATUS_SYSTEM_TRIGGERED,
+            updatedAtMillis = nowMillis
+        )
         dao.upsert(
             existing.copy(
                 foregroundServiceStartedAtMillis = existing.foregroundServiceStartedAtMillis ?: nowMillis,
-                updatedAtMillis = nowMillis
+                updatedAtMillis = maxOf(existing.updatedAtMillis, nowMillis)
             )
         )
     }
@@ -93,13 +162,16 @@ class AlarmExecutionTracker(
         planId: String,
         revision: Int,
         nowMillis: Long = System.currentTimeMillis()
-    ) {
-        val existing = dao.getLatestForPlan(planId, revision) ?: return
+    ) = runSerializedTransaction {
+        val existing = dao.getLatestForPlan(planId, revision) ?: return@runSerializedTransaction
+        val isTerminal = existing.status in TERMINAL_STATES || existing.status == STATUS_FAILED
         dao.upsert(
             existing.copy(
+                audioRequestedAtMillis = existing.audioRequestedAtMillis ?: nowMillis,
                 audioStartedAtMillis = existing.audioStartedAtMillis ?: nowMillis,
-                status = if (existing.status == STATUS_USER_ACKNOWLEDGED) existing.status else STATUS_AUDIO_PLAYED,
-                updatedAtMillis = nowMillis
+                observableAudioStarted = true,
+                status = if (isTerminal) existing.status else STATUS_AUDIO_PLAYED,
+                updatedAtMillis = maxOf(existing.updatedAtMillis, nowMillis)
             )
         )
     }
@@ -109,12 +181,23 @@ class AlarmExecutionTracker(
         revision: Int,
         reason: String,
         nowMillis: Long = System.currentTimeMillis()
-    ) {
-        val existing = dao.getLatestForPlan(planId, revision) ?: return
+    ) = runSerializedTransaction {
+        val existing = dao.getLatestForPlan(planId, revision) ?: return@runSerializedTransaction
+        val safeReason = SensitiveTextRedactor.redact(reason).take(160)
+        // Never overwrite USER_ACKNOWLEDGED or CANCELLED/EXPIRED/IGNORED_STALE;
+        // if audio was never started, ensure status is not marked AUDIO_PLAYED.
+        val nextStatus = when {
+            existing.status in TERMINAL_STATES -> existing.status
+            existing.status == STATUS_AUDIO_PLAYED && existing.audioStartedAtMillis == null -> STATUS_SYSTEM_TRIGGERED
+            else -> existing.status
+        }
         dao.upsert(
             existing.copy(
-                audioFailureReason = reason.take(160),
-                updatedAtMillis = nowMillis
+                audioRequestedAtMillis = existing.audioRequestedAtMillis ?: nowMillis,
+                observableAudioStarted = existing.observableAudioStarted ?: false,
+                audioFailureReason = existing.audioFailureReason ?: safeReason,
+                status = nextStatus,
+                updatedAtMillis = maxOf(existing.updatedAtMillis, nowMillis)
             )
         )
     }
@@ -123,12 +206,13 @@ class AlarmExecutionTracker(
         planId: String,
         revision: Int,
         nowMillis: Long = System.currentTimeMillis()
-    ) {
-        val existing = dao.getLatestForPlan(planId, revision) ?: return
+    ) = runSerializedTransaction {
+        val existing = dao.getLatestForPlan(planId, revision) ?: return@runSerializedTransaction
+        // UI display records visual timestamp only; NEVER marks audio as started or overrides audio failure.
         dao.upsert(
             existing.copy(
                 ringingActivityShownAtMillis = existing.ringingActivityShownAtMillis ?: nowMillis,
-                updatedAtMillis = nowMillis
+                updatedAtMillis = maxOf(existing.updatedAtMillis, nowMillis)
             )
         )
     }
@@ -137,13 +221,18 @@ class AlarmExecutionTracker(
         planId: String,
         revision: Int,
         nowMillis: Long = System.currentTimeMillis()
-    ) {
-        val existing = dao.getLatestForPlan(planId, revision) ?: return
+    ) = runSerializedTransaction {
+        val existing = dao.getLatestForPlan(planId, revision) ?: return@runSerializedTransaction
+        val nextStatus = if (existing.status in setOf(STATUS_CANCELLED, STATUS_EXPIRED, STATUS_IGNORED_STALE)) {
+            existing.status
+        } else {
+            STATUS_USER_ACKNOWLEDGED
+        }
         dao.upsert(
             existing.copy(
                 userStoppedAtMillis = existing.userStoppedAtMillis ?: nowMillis,
-                status = STATUS_USER_ACKNOWLEDGED,
-                updatedAtMillis = nowMillis
+                status = nextStatus,
+                updatedAtMillis = maxOf(existing.updatedAtMillis, nowMillis)
             )
         )
     }
@@ -157,10 +246,11 @@ class AlarmExecutionTracker(
         planType: String = "EVENT_WAKE",
         targetAtMillis: Long = 0L,
         nowMillis: Long = System.currentTimeMillis()
-    ) {
+    ) = runSerializedTransaction {
+        val safeReason = SensitiveTextRedactor.redact(reason).take(160)
         val existing = dao.getLatestForPlan(planId, revision)
         val base = existing ?: AlarmExecutionRecordEntity(
-            id = UUID.randomUUID().toString(),
+            id = recordId(planId, revision),
             sessionId = sessionId,
             planId = planId,
             revision = revision,
@@ -170,11 +260,13 @@ class AlarmExecutionTracker(
             status = status,
             updatedAtMillis = nowMillis
         )
+        // Once user acknowledged or already in another terminal state, do not overwrite status.
+        val keepExistingTerminal = existing != null && existing.status in TERMINAL_STATES
         dao.upsert(
             base.copy(
-                status = status,
-                terminationReason = reason.take(160),
-                updatedAtMillis = nowMillis
+                status = if (keepExistingTerminal) existing!!.status else status,
+                terminationReason = if (keepExistingTerminal) existing?.terminationReason ?: safeReason else safeReason,
+                updatedAtMillis = maxOf(base.updatedAtMillis, nowMillis)
             )
         )
     }
@@ -189,9 +281,18 @@ class AlarmExecutionTracker(
         const val STATUS_FAILED = "FAILED"
         const val STATUS_IGNORED_STALE = "IGNORED_STALE"
 
-        private val TERMINAL_OR_HIGHER_THAN_TRIGGERED = setOf(
-            STATUS_AUDIO_PLAYED,
-            STATUS_USER_ACKNOWLEDGED
+        private val POST_TRIGGER_STATES = setOf(
+            STATUS_SYSTEM_TRIGGERED,
+            STATUS_AUDIO_PLAYED
         )
+
+        private val TERMINAL_STATES = setOf(
+            STATUS_USER_ACKNOWLEDGED,
+            STATUS_CANCELLED,
+            STATUS_EXPIRED,
+            STATUS_IGNORED_STALE
+        )
+
+        fun recordId(planId: String, revision: Int): String = "$planId:$revision"
     }
 }

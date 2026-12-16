@@ -19,6 +19,7 @@ import com.letmesleep.app.data.notification.NotificationIngestor
 import com.letmesleep.app.data.notification.NotificationIngestorImpl
 import com.letmesleep.app.data.security.DataRetentionManager
 import com.letmesleep.app.data.security.LocalCipher
+import com.letmesleep.app.data.session.PreSleepCheckRepository
 import com.letmesleep.app.data.session.RestSessionManager
 import com.letmesleep.app.data.settings.AppSettingsRepository
 import com.letmesleep.app.domain.analysis.EventAggregationEngine
@@ -40,10 +41,10 @@ class AppContainer(context: Context) {
 
     val dndController = AppOwnedDndController(appContext)
     val wakeScheduler = WakeSchedulerImpl(appContext)
-    val alarmExecutionTracker = AlarmExecutionTracker(database.alarmExecutionDao())
+    val alarmExecutionTracker = AlarmExecutionTracker(database.alarmExecutionDao(), database)
     val outboxProcessor = OutboxProcessor(database.wakePlanDao(), wakeScheduler, alarmExecutionTracker)
 
-    val restSessionManager = RestSessionManager(
+    val restSessionManager: RestSessionManager = RestSessionManager(
         restSessionDao = database.restSessionDao(),
         wakePlanDao = database.wakePlanDao(),
         eventDao = database.eventDao(),
@@ -53,7 +54,10 @@ class AppContainer(context: Context) {
         diagnostics = permissionDiagnostics,
         alarmSoundPlayer = alarmSoundPlayer,
         settingsRepository = settingsRepository,
-        alarmExecutionTracker = alarmExecutionTracker
+        alarmExecutionTracker = alarmExecutionTracker,
+        onSessionEnded = { endedSessionId ->
+            messageAnalysisDispatcher.expireTasksForSession(endedSessionId)
+        }
     )
 
     val policyResolver = PolicyResolver()
@@ -62,6 +66,13 @@ class AppContainer(context: Context) {
     val aggregationEngine = EventAggregationEngine(
         aiProvider = aiProvider,
         wakeTimeCalculator = wakeTimeCalculator
+    )
+    val preSleepCheckRepository = PreSleepCheckRepository(
+        notificationDao = database.notificationDao(),
+        eventDao = database.eventDao(),
+        restSessionDao = database.restSessionDao(),
+        followUpDao = database.persistentFollowUpDao(),
+        cipher = cipher
     )
 
     val messageAnalysisPipeline = MessageAnalysisPipeline(
@@ -109,6 +120,9 @@ class AppContainer(context: Context) {
         analysisTaskDao = database.analysisTaskDao(),
         onMessagePersisted = { messageId ->
             messageAnalysisDispatcher.enqueue(messageId)
+        },
+        onClearPendingTasks = {
+            messageAnalysisDispatcher.cancelAndClearPending()
         }
     )
 

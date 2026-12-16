@@ -67,6 +67,9 @@ import com.letmesleep.app.domain.analysis.ActiveEventSummary
 import com.letmesleep.app.domain.analysis.ContextMessageSnippet
 import com.letmesleep.app.domain.analysis.EventAnalysisRequest
 import com.letmesleep.app.domain.analysis.EventMatcher
+import com.letmesleep.app.domain.analysis.ScheduleContextBuilder
+import com.letmesleep.app.domain.analysis.ScheduleSlot
+import com.letmesleep.app.domain.analysis.SpecialDateException
 import com.letmesleep.app.domain.analysis.UserProfileContext
 import com.letmesleep.app.domain.model.AiProviderStatus
 import com.letmesleep.app.domain.policy.PolicyStrategy
@@ -76,6 +79,7 @@ import com.letmesleep.app.domain.scheduling.WakeCalculationConfig
 import com.letmesleep.app.ui.components.CompactStatusBadge
 import com.letmesleep.app.ui.components.IosGroupedSection
 import com.letmesleep.app.ui.components.IosInsetDivider
+import com.letmesleep.app.ui.components.IosSegmentedControl
 import com.letmesleep.app.ui.components.IosSettingsRow
 import com.letmesleep.app.ui.components.NocturneGlassCard
 import com.letmesleep.app.ui.components.NocturneQuickChip
@@ -151,6 +155,25 @@ fun SettingsScreen(
     var profileRoles by remember { mutableStateOf("") }
     var profileLocations by remember { mutableStateOf("") }
     var profileExtra by remember { mutableStateOf("") }
+    var profileHydrated by remember { mutableStateOf(false) }
+    var enableScheduleInAi by remember { mutableStateOf(true) }
+    var workdays by remember { mutableStateOf(listOf(1, 2, 3, 4, 5)) }
+    var normalWakeTime by remember { mutableStateOf("07:30") }
+    var morningPrepMin by remember { mutableIntStateOf(15) }
+    var commuteMin by remember { mutableIntStateOf(15) }
+    var weeklySlots by remember { mutableStateOf<List<ScheduleSlot>>(emptyList()) }
+    var specialExceptions by remember { mutableStateOf<List<SpecialDateException>>(emptyList()) }
+    var newSlotDow by remember { mutableIntStateOf(1) }
+    var newSlotStart by remember { mutableStateOf("08:00") }
+    var newSlotEnd by remember { mutableStateOf("09:40") }
+    var newSlotLabel by remember { mutableStateOf("") }
+    var newExDate by remember { mutableStateOf(LocalDate.now().plusDays(1).toString()) }
+    var newExNote by remember { mutableStateOf("") }
+
+    var inputPriceInput by remember { mutableStateOf("") }
+    var outputPriceInput by remember { mutableStateOf("") }
+    var simTabIndex by remember { mutableIntStateOf(0) } // 0=新消息模拟, 1=历史回放
+    var wipeIncludeFollowUps by remember { mutableStateOf(false) }
 
     var simConversation by remember { mutableStateOf("班级通知群") }
     var simSender by remember { mutableStateOf("辅导员") }
@@ -187,18 +210,32 @@ fun SettingsScreen(
         attentionWin = settings.attentionWindowMinutes
         rawDays = settings.rawRetentionDays
         summaryDays = settings.summaryRetentionDays
+        if (inputPriceInput.isEmpty() && settings.aiInputPricePerMillion != null) {
+            inputPriceInput = settings.aiInputPricePerMillion.toString()
+        }
+        if (outputPriceInput.isEmpty() && settings.aiOutputPricePerMillion != null) {
+            outputPriceInput = settings.aiOutputPricePerMillion.toString()
+        }
 
-        if (settings.userProfileEncryptedJson.isNotBlank()) {
+        if (settings.userProfileEncryptedJson.isNotBlank() && !profileHydrated) {
             val parsed = withContext(Dispatchers.IO) {
                 val decrypted = container.cipher.decrypt(settings.userProfileEncryptedJson)
                 decrypted?.let { runCatching { Json.decodeFromString<UserProfileContext>(it) }.getOrNull() }
             }
             if (parsed != null) {
-                if (profileAliases.isEmpty()) profileAliases = parsed.aliases
-                if (profileGroups.isEmpty()) profileGroups = parsed.groups
-                if (profileRoles.isEmpty()) profileRoles = parsed.roles
-                if (profileLocations.isEmpty()) profileLocations = parsed.locations
-                if (profileExtra.isEmpty()) profileExtra = parsed.extraContext
+                profileAliases = parsed.aliases
+                profileGroups = parsed.groups
+                profileRoles = parsed.roles
+                profileLocations = parsed.locations
+                profileExtra = parsed.extraContext
+                enableScheduleInAi = parsed.enableScheduleInAi
+                workdays = parsed.workdays
+                normalWakeTime = parsed.normalWakeTime
+                morningPrepMin = parsed.morningPrepMinutes
+                commuteMin = parsed.commuteMinutes
+                weeklySlots = parsed.weeklySchedule
+                specialExceptions = parsed.specialExceptions
+                profileHydrated = true
             }
         }
     }
@@ -306,17 +343,45 @@ fun SettingsScreen(
             onDismissRequest = { confirmWipe = false },
             containerColor = IosPalette.DeepNightSurface,
             title = { Text("确认清空全部本地业务数据？") },
-            text = { Text("将永久删除已捕获消息、事件、证据与决策日志（保留系统设置与规则）。") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("将永久删除已捕获消息、事件、证据与决策日志（保留系统设置与规则）。")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "同时清除「持续关注」跨天事项",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = IosPalette.Amber
+                        )
+                        Switch(
+                            checked = wipeIncludeFollowUps,
+                            onCheckedChange = { wipeIncludeFollowUps = it },
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = IosPalette.Red)
+                        )
+                    }
+                }
+            },
             confirmButton = {
                 Button(
                     onClick = {
+                        val includeFollowUps = wipeIncludeFollowUps
                         confirmWipe = false
                         scope.launch {
                             container.notificationIngestor.clearAllCapturedData()
                             container.database.eventDao().deleteAllDecisions()
                             container.database.eventDao().deleteAllEvidences()
                             container.database.eventDao().deleteAllEvents()
-                            statusMsg = "已清空全部通知、事件与决策记录"
+                            if (includeFollowUps) {
+                                container.database.persistentFollowUpDao().deleteAll()
+                            }
+                            statusMsg = if (includeFollowUps) {
+                                "已清空全部通知、事件、决策与持续关注事项"
+                            } else {
+                                "已清空通知、事件与决策记录（保留了持续关注事项）"
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = IosPalette.Red)
@@ -336,7 +401,6 @@ fun SettingsScreen(
         item {
             Column(modifier = Modifier.padding(horizontal = 4.dp)) {
                 Text("设置", style = MaterialTheme.typography.headlineMedium, color = IosPalette.LabelPrimary)
-                Text("AI 服务商、个人背景、时间缓冲与隐私", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
             }
         }
 
@@ -495,6 +559,24 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true
                             )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = inputPriceInput,
+                                    onValueChange = { inputPriceInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                                    label = { Text("输入单价/百万Token(可选)") },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true
+                                )
+                                OutlinedTextField(
+                                    value = outputPriceInput,
+                                    onValueChange = { outputPriceInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                                    label = { Text("输出单价/百万Token(可选)") },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true
+                                )
+                            }
                         }
                         IosInsetDivider(startPaddingDp = 16)
                         IosSettingsRow(
@@ -532,6 +614,10 @@ fun SettingsScreen(
                                             timeoutSeconds = timeoutSec.toIntOrNull() ?: 20,
                                             consentGranted = consentGranted
                                         )
+                                        container.settingsRepository.updateAiPricing(
+                                            inputPricePerMillion = inputPriceInput.toDoubleOrNull(),
+                                            outputPricePerMillion = outputPriceInput.toDoubleOrNull()
+                                        )
                                         apiKeyInput = ""
                                         statusMsg = if (consentGranted) "AI 配置已保存" else "AI 配置已保存（注意：尚未开启发送同意开关）"
                                     }
@@ -557,6 +643,10 @@ fun SettingsScreen(
                                             timeoutSeconds = timeoutSec.toIntOrNull() ?: 20,
                                             consentGranted = consentGranted
                                         )
+                                        container.settingsRepository.updateAiPricing(
+                                            inputPricePerMillion = inputPriceInput.toDoubleOrNull(),
+                                            outputPricePerMillion = outputPriceInput.toDoubleOrNull()
+                                        )
                                         val res = container.aiProvider.testConnectionWithInputs(baseUrl, model, apiKeyInput.takeIf { it.isNotBlank() })
                                         if (apiKeyInput.isNotBlank()) apiKeyInput = ""
                                         statusMsg = res.fold(
@@ -581,16 +671,16 @@ fun SettingsScreen(
             val profileSummary = listOf(profileAliases, profileGroups, profileRoles)
                 .filter { it.isNotBlank() }
                 .joinToString(" · ")
-                .ifBlank { "未填写（点击展开完善身份称呼与群组）" }
+                .ifBlank { "未填写" }
             IosGroupedSection(
-                header = "个人身份与关联背景",
-                footer = "帮助 AI 在群聊未点名道姓时精准判断是否需要叫醒你；本地 Keystore 加密保存。"
+                header = "个人身份与作息日程背景",
+                footer = "本地加密保存；关闭云端日程后仅本地计算使用，默认不上传完整课表和地址。"
             ) {
                 IosSettingsRow(
                     icon = Icons.Default.Person,
                     iconTint = IosPalette.AuroraViolet,
-                    title = "身份画像",
-                    subtitle = profileSummary,
+                    title = "身份画像与日程作息",
+                    subtitle = "$profileSummary · 起床 $normalWakeTime · 通勤 ${commuteMin}分",
                     onClick = { expandProfile = !expandProfile },
                     trailing = {
                         RotatingChevron(expanded = expandProfile)
@@ -605,10 +695,21 @@ fun SettingsScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        IosSettingsRow(
+                            title = "允许近48小时日程摘要参与 AI 分析",
+                            subtitle = if (enableScheduleInAi) "仅发送今日/明日关键时段，不上传完整周课表" else "已关闭：日程仅用于本地提醒展示",
+                            trailing = {
+                                Switch(
+                                    checked = enableScheduleInAi,
+                                    onCheckedChange = { enableScheduleInAi = it },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = IosPalette.Green)
+                                )
+                            }
+                        )
                         OutlinedTextField(
                             value = profileAliases,
                             onValueChange = { profileAliases = it },
-                            label = { Text("姓名 / 外号 / 称呼（如：小A、张三）") },
+                            label = { Text("姓名 / 外号 / 称呼") },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
@@ -616,7 +717,7 @@ fun SettingsScreen(
                         OutlinedTextField(
                             value = profileGroups,
                             onValueChange = { profileGroups = it },
-                            label = { Text("所属小组 / 组织 / 班级（如：A组、计科23级）") },
+                            label = { Text("所属小组 / 组织 / 班级") },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
@@ -624,7 +725,7 @@ fun SettingsScreen(
                         OutlinedTextField(
                             value = profileRoles,
                             onValueChange = { profileRoles = it },
-                            label = { Text("担任职务 / 角色（如：社长、值班负责人）") },
+                            label = { Text("担任职务 / 角色") },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
@@ -632,7 +733,7 @@ fun SettingsScreen(
                         OutlinedTextField(
                             value = profileLocations,
                             onValueChange = { profileLocations = it },
-                            label = { Text("关联地点（如：南校区、3号实验楼）") },
+                            label = { Text("关联地点") },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
@@ -640,12 +741,176 @@ fun SettingsScreen(
                         OutlinedTextField(
                             value = profileExtra,
                             onValueChange = { profileExtra = it },
-                            label = { Text("其他关联信息（如：本周负责提交实习表）") },
+                            label = { Text("其他关联信息") },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                             minLines = 2,
                             maxLines = 3
                         )
+
+                        Text("工作日 / 上课日", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val dowLabels = listOf(1 to "一", 2 to "二", 3 to "三", 4 to "四", 5 to "五", 6 to "六", 7 to "日")
+                            items(dowLabels) { (dow, lbl) ->
+                                NocturneQuickChip(
+                                    label = "周$lbl",
+                                    selected = dow in workdays,
+                                    accentColor = IosPalette.AccentBlue,
+                                    onClick = {
+                                        workdays = if (dow in workdays) workdays - dow else (workdays + dow).sorted()
+                                    }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = normalWakeTime,
+                            onValueChange = { normalWakeTime = it },
+                            label = { Text("日常正常起床时间 (HH:mm)") },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                        NocturneStepperRow(
+                            title = "洗漱准备时长",
+                            value = morningPrepMin,
+                            minValue = 0,
+                            maxValue = 90,
+                            step = 5,
+                            onValueChange = { morningPrepMin = it }
+                        )
+                        NocturneStepperRow(
+                            title = "通勤时长（需要到场时扣减，不重复扣准备）",
+                            value = commuteMin,
+                            minValue = 0,
+                            maxValue = 120,
+                            step = 5,
+                            onValueChange = { commuteMin = it }
+                        )
+
+                        Text("每周固定课表 / 工作安排 (${weeklySlots.size})", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
+                        weeklySlots.forEach { slot ->
+                            val dayName = if (slot.dayOfWeek == 0) "每天" else "周${listOf("", "一", "二", "三", "四", "五", "六", "日").getOrElse(slot.dayOfWeek) { "" }}"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "$dayName ${slot.startTime}-${slot.endTime} ${slot.label}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = IosPalette.LabelPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = {
+                                    weeklySlots = weeklySlots.filterNot { it.id == slot.id }
+                                }) { Text("移除", color = IosPalette.Red) }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = newSlotStart,
+                                onValueChange = { newSlotStart = it },
+                                label = { Text("开始") },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(0.8f),
+                                singleLine = true
+                            )
+                            OutlinedTextField(
+                                value = newSlotEnd,
+                                onValueChange = { newSlotEnd = it },
+                                label = { Text("结束") },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(0.8f),
+                                singleLine = true
+                            )
+                            OutlinedTextField(
+                                value = newSlotLabel,
+                                onValueChange = { newSlotLabel = it },
+                                label = { Text("课程/班次") },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1.2f),
+                                singleLine = true
+                            )
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf(1 to "一", 2 to "二", 3 to "三", 4 to "四", 5 to "五", 6 to "六", 7 to "日")) { (d, lbl) ->
+                                NocturneQuickChip(
+                                    label = "周$lbl",
+                                    selected = newSlotDow == d,
+                                    accentColor = IosPalette.IceBlue,
+                                    onClick = { newSlotDow = d }
+                                )
+                            }
+                            item {
+                                NocturneQuickChip(
+                                    label = "+ 添加日程",
+                                    selected = false,
+                                    accentColor = IosPalette.Green,
+                                    onClick = {
+                                        if (newSlotLabel.isNotBlank()) {
+                                            weeklySlots = weeklySlots + ScheduleSlot(
+                                                id = UUID.randomUUID().toString(),
+                                                dayOfWeek = newSlotDow,
+                                                startTime = newSlotStart.trim(),
+                                                endTime = newSlotEnd.trim(),
+                                                label = newSlotLabel.trim(),
+                                                enabled = true
+                                            )
+                                            newSlotLabel = ""
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        Text("特殊日期例外 (${specialExceptions.size})", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
+                        specialExceptions.forEach { ex ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${ex.dateIso} · ${if (ex.isDayOff) "休息/停课" else "调休上班"} ${ex.note}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = IosPalette.LabelPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = {
+                                    specialExceptions = specialExceptions.filterNot { it.id == ex.id }
+                                }) { Text("移除", color = IosPalette.Red) }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = newExDate,
+                                onValueChange = { newExDate = it },
+                                label = { Text("日期 YYYY-MM-DD") },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f),
+                                singleLine = true
+                            )
+                            OutlinedTextField(
+                                value = newExNote,
+                                onValueChange = { newExNote = it },
+                                label = { Text("说明(如放假)") },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f),
+                                singleLine = true
+                            )
+                            TextButton(onClick = {
+                                if (newExDate.isNotBlank()) {
+                                    specialExceptions = specialExceptions + SpecialDateException(
+                                        id = UUID.randomUUID().toString(),
+                                        dateIso = newExDate.trim(),
+                                        isDayOff = true,
+                                        note = newExNote.trim()
+                                    )
+                                    newExNote = ""
+                                }
+                            }) { Text("添加") }
+                        }
+
                         Button(
                             onClick = {
                                 scope.launch {
@@ -654,19 +919,26 @@ fun SettingsScreen(
                                         groups = profileGroups.trim(),
                                         roles = profileRoles.trim(),
                                         locations = profileLocations.trim(),
-                                        extraContext = profileExtra.trim()
+                                        extraContext = profileExtra.trim(),
+                                        enableScheduleInAi = enableScheduleInAi,
+                                        workdays = workdays,
+                                        normalWakeTime = normalWakeTime.trim().ifBlank { "07:30" },
+                                        morningPrepMinutes = morningPrepMin,
+                                        commuteMinutes = commuteMin,
+                                        weeklySchedule = weeklySlots,
+                                        specialExceptions = specialExceptions
                                     )
                                     val encrypted = withContext(Dispatchers.IO) {
                                         val jsonStr = Json.encodeToString(profile)
                                         container.cipher.encrypt(jsonStr)
                                     }
                                     container.settingsRepository.updateUserProfile(encrypted)
-                                    statusMsg = "个人身份与关联背景已加密保存"
+                                    statusMsg = "个人身份与作息日程已加密保存"
                                 }
                             },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("加密保存个人背景") }
+                        ) { Text("加密保存背景与作息") }
                     }
                 }
             }
@@ -674,14 +946,14 @@ fun SettingsScreen(
 
         item {
             IosGroupedSection(
-                header = "AI 值守模拟器",
-                footer = "可配置来源、策略与起床时间并支持多轮追加（延期/取消/同群新事件），全程不触发真实闹钟。"
+                header = "AI 模拟器与历史回放",
+                footer = "全程使用独立模拟环境与虚拟时钟，绝不触发真实响铃或勿扰。"
             ) {
                 IosSettingsRow(
                     icon = Icons.Default.Science,
                     iconTint = IosPalette.IceBlue,
-                    title = "多轮 AI 值守试算 (${simHistory.size} 轮)",
-                    subtitle = "点击展开模拟群聊、私聊与事件更新闭环",
+                    title = "AI 值守模拟与历史回放 (${simHistory.size} 轮)",
+                    subtitle = "新消息试算 / 已结束会话策略回放对比",
                     onClick = { expandSim = !expandSim },
                     trailing = {
                         RotatingChevron(expanded = expandSim)
@@ -696,6 +968,19 @@ fun SettingsScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        IosSegmentedControl(
+                            options = listOf("新消息多轮模拟", "历史会话回放"),
+                            selectedIndex = simTabIndex,
+                            onSelect = { simTabIndex = it }
+                        )
+                        if (simTabIndex == 1) {
+                            HistoricalReplaySection(
+                                container = container,
+                                prepMinutes = nightPrep,
+                                bufferMinutes = nightBuf,
+                                attentionMinutes = attentionWin
+                            )
+                        } else {
                         val presets = listOf(
                             "紧急截止" to "明天早上八点前把报名表交给我，逾期视为放弃",
                             "同一事项延期" to "通知一下，报名表截止时间延期到明天下午五点",
@@ -799,7 +1084,19 @@ fun SettingsScreen(
                                             groups = profileGroups.trim(),
                                             roles = profileRoles.trim(),
                                             locations = profileLocations.trim(),
-                                            extraContext = profileExtra.trim()
+                                            extraContext = profileExtra.trim(),
+                                            enableScheduleInAi = enableScheduleInAi,
+                                            workdays = workdays,
+                                            normalWakeTime = normalWakeTime.trim().ifBlank { "07:30" },
+                                            morningPrepMinutes = morningPrepMin,
+                                            commuteMinutes = commuteMin,
+                                            weeklySchedule = weeklySlots,
+                                            specialExceptions = specialExceptions
+                                        )
+                                        val simScheduleSummary = ScheduleContextBuilder.buildMinimalSummary(
+                                            profile = profile,
+                                            now = nowDt,
+                                            redactSensitive = settings.redactSensitiveBeforeAi
                                         )
                                         val candidateId = "sim-event-${simActiveEvents.size + 1}"
                                         val req = EventAnalysisRequest(
@@ -815,12 +1112,14 @@ fun SettingsScreen(
                                             conversationLabel = simConversation.ifBlank { "模拟会话" },
                                             messages = updatedThread,
                                             userProfile = profile,
-                                            activeEvents = simActiveEvents
+                                            activeEvents = simActiveEvents,
+                                            relevantScheduleSummary = simScheduleSummary
                                         )
+                                        val simCommute = if (enableScheduleInAi) commuteMin.coerceIn(0, 120) else 0
                                         val wakeCfg = if (simRestMode == RestMode.NIGHT) {
-                                            WakeCalculationConfig(nightPrep, nightBuf, attentionWin)
+                                            WakeCalculationConfig(nightPrep, nightBuf, attentionWin, commuteMinutes = simCommute)
                                         } else {
-                                            WakeCalculationConfig(napPrep, napBuf, attentionWin)
+                                            WakeCalculationConfig(napPrep, napBuf, attentionWin, commuteMinutes = simCommute)
                                         }
                                         val outcome = container.aggregationEngine.evaluate(
                                             request = req,
@@ -942,6 +1241,7 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }

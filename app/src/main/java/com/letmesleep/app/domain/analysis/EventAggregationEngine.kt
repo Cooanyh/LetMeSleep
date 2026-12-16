@@ -22,7 +22,11 @@ data class EventDecisionOutcome(
     val aiRequestAttempted: Boolean = false,
     val aiSucceeded: Boolean = false,
     val aiTimeoutOrRateLimit: Boolean = false,
-    val aiRetryCount: Int = 0
+    val aiRetryCount: Int = 0,
+    val aiLatencyMillis: Long? = null,
+    val aiIsTimeout: Boolean = false,
+    val aiIsRateLimited429: Boolean = false,
+    val aiStructuredFailure: Boolean = false
 )
 
 class EventAggregationEngine(
@@ -107,6 +111,10 @@ class EventAggregationEngine(
         var aiSucceeded = false
         var aiTimeoutOrRateLimit = false
         var aiRetryCount = 0
+        var aiLatencyMillis: Long? = null
+        var aiIsTimeout = false
+        var aiIsRateLimited429 = false
+        var aiStructuredFailure = false
 
         val (finalDecision, validationStatus, modelUsed, completionDt, interventionDt) = when {
             !request.allowCloudAi -> {
@@ -129,7 +137,9 @@ class EventAggregationEngine(
             }
             else -> {
                 aiRequestAttempted = true
+                val startedAt = System.nanoTime()
                 val aiResult = aiProvider.analyze(request)
+                aiLatencyMillis = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0L)
 
                 // Discard stale AI result if newer message already bumped eventRevision
                 if (currentRevisionProvider() != request.eventRevision) {
@@ -149,7 +159,8 @@ class EventAggregationEngine(
                         aiRetryCount = when (aiResult) {
                             is AiCallResult.Success -> aiResult.retryCount
                             is AiCallResult.Failure -> aiResult.retryCount
-                        }
+                        },
+                        aiLatencyMillis = aiLatencyMillis
                     )
                 }
 
@@ -161,7 +172,8 @@ class EventAggregationEngine(
                         when (val checked = validator.validate(request, aiResult.response, priorRisk)) {
                             is DecisionValidationResult.Valid ->
                                 Quint(checked.response, "VALID", aiResult.modelUsed, checked.completionDeadline, checked.interventionDeadline)
-                            is DecisionValidationResult.Invalid ->
+                            is DecisionValidationResult.Invalid -> {
+                                aiStructuredFailure = true
                                 Quint(
                                     fallbackAnalyzer.analyze(request, checked.errors.joinToString("; ")),
                                     checked.status,
@@ -169,10 +181,14 @@ class EventAggregationEngine(
                                     null,
                                     null
                                 )
+                            }
                         }
                     }
                     is AiCallResult.Failure -> {
                         aiTimeoutOrRateLimit = aiResult.isTimeoutOrRateLimit
+                        aiIsRateLimited429 = aiResult.reason.contains("429")
+                        aiIsTimeout = aiResult.reason.contains("Timeout", ignoreCase = true) || aiResult.reason.contains("408")
+                        aiStructuredFailure = aiResult.reason.contains("Serialization", ignoreCase = true) || aiResult.reason.contains("Json", ignoreCase = true)
                         aiRetryCount = aiResult.retryCount
                         Quint(
                             fallbackAnalyzer.analyze(request, aiResult.reason),
@@ -209,6 +225,8 @@ class EventAggregationEngine(
             )
         } else {
             finalDecision
+        }.let { decision ->
+            UrgencyConsistencyGuard.enforce(request, decision)
         }
 
         val adjustedDecision = when (request.appliedStrategy) {
@@ -295,10 +313,15 @@ class EventAggregationEngine(
                 aiRequestAttempted = aiRequestAttempted,
                 aiSucceeded = aiSucceeded,
                 aiTimeoutOrRateLimit = aiTimeoutOrRateLimit,
-                aiRetryCount = aiRetryCount
+                aiRetryCount = aiRetryCount,
+                aiLatencyMillis = aiLatencyMillis,
+                aiIsTimeout = aiIsTimeout,
+                aiIsRateLimited429 = aiIsRateLimited429,
+                aiStructuredFailure = aiStructuredFailure
             )
         }
 
+        val requiresTravel = detectTravelRequirement(request, adjustedDecision)
         val wake = wakeTimeCalculator.calculate(
             WakeCalculationInput(
                 requiresUser = adjustedDecision.requiresUser,
@@ -308,7 +331,8 @@ class EventAggregationEngine(
                 interventionDeadlineAt = interventionDt,
                 estimatedDurationMaxMinutes = adjustedDecision.estimatedDurationMinutes?.max,
                 reliableNormalWakeAt = reliableNormalWakeAt,
-                config = wakeConfig
+                config = wakeConfig,
+                requiresTravel = requiresTravel
             )
         )
 
@@ -324,8 +348,22 @@ class EventAggregationEngine(
             aiRequestAttempted = aiRequestAttempted,
             aiSucceeded = aiSucceeded,
             aiTimeoutOrRateLimit = aiTimeoutOrRateLimit,
-            aiRetryCount = aiRetryCount
+            aiRetryCount = aiRetryCount,
+            aiLatencyMillis = aiLatencyMillis,
+            aiIsTimeout = aiIsTimeout,
+            aiIsRateLimited429 = aiIsRateLimited429,
+            aiStructuredFailure = aiStructuredFailure
         )
+    }
+
+    private fun detectTravelRequirement(
+        request: EventAnalysisRequest,
+        decision: AiDecisionResponse
+    ): Boolean {
+        val text = (request.messages.joinToString(" ") { it.content } + " " + decision.reason).lowercase()
+        val onlineOnly = ONLINE_ONLY_MARKERS.any { text.contains(it) }
+        if (onlineOnly && !TRAVEL_MARKERS.any { text.contains(it) }) return false
+        return TRAVEL_MARKERS.any { text.contains(it) }
     }
 
     private data class Quint(
@@ -340,6 +378,12 @@ class EventAggregationEngine(
         private val AMBIGUOUS_CANCEL_MARKERS = listOf(
             "好像不用", "应该不用", "开玩笑", "逗你", "别人搞定",
             "他已经", "她已经", "听说取消", "可能取消", "大概不用"
+        )
+        private val TRAVEL_MARKERS = listOf(
+            "集合", "到校", "教室", "实验室", "实验楼", "校区", "现场", "上课", "第一节课", "办公室", "操场", "签字", "面试"
+        )
+        private val ONLINE_ONLY_MARKERS = listOf(
+            "线上", "腾讯会议", "提交表格", "发我", "发到邮箱", "邮箱", "网盘", "群里填", "问卷"
         )
     }
 }

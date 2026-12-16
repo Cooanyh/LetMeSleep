@@ -22,9 +22,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OutboxOperationEntity::class,
         CoverageGapEntity::class,
         AnalysisTaskEntity::class,
-        AlarmExecutionRecordEntity::class
+        AlarmExecutionRecordEntity::class,
+        PersistentFollowUpEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class LetMeSleepDatabase : RoomDatabase() {
@@ -36,6 +37,7 @@ abstract class LetMeSleepDatabase : RoomDatabase() {
     abstract fun coverageGapDao(): CoverageGapDao
     abstract fun analysisTaskDao(): AnalysisTaskDao
     abstract fun alarmExecutionDao(): AlarmExecutionDao
+    abstract fun persistentFollowUpDao(): PersistentFollowUpDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -124,12 +126,76 @@ abstract class LetMeSleepDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // P0-2 / P0-3: Analysis task retry scheduling & group merge tracking
+                db.execSQL("ALTER TABLE analysis_tasks ADD COLUMN nextRetryAtMillis INTEGER")
+                db.execSQL("ALTER TABLE analysis_tasks ADD COLUMN mergedIntoMessageId TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_analysis_tasks_state_nextRetryAtMillis_priority_createdAtMillis ON analysis_tasks(state, nextRetryAtMillis, priority, createdAtMillis)")
+
+                // P0-4: Alarm execution timestamp separation & unique (planId, revision)
+                db.execSQL("ALTER TABLE alarm_execution_records ADD COLUMN scheduledAtMillis INTEGER")
+                db.execSQL("ALTER TABLE alarm_execution_records ADD COLUMN audioRequestedAtMillis INTEGER")
+                db.execSQL("ALTER TABLE alarm_execution_records ADD COLUMN observableAudioStarted INTEGER")
+                db.execSQL(
+                    """
+                    DELETE FROM alarm_execution_records
+                    WHERE EXISTS (
+                        SELECT 1 FROM alarm_execution_records AS newer
+                        WHERE newer.planId = alarm_execution_records.planId
+                          AND newer.revision = alarm_execution_records.revision
+                          AND (
+                              newer.updatedAtMillis > alarm_execution_records.updatedAtMillis
+                              OR (newer.updatedAtMillis = alarm_execution_records.updatedAtMillis AND newer.rowid > alarm_execution_records.rowid)
+                          )
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("DROP INDEX IF EXISTS index_alarm_execution_records_planId_revision")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_alarm_execution_records_planId_revision ON alarm_execution_records(planId, revision)")
+
+                // P2-3: AI quality & latency metrics on decision logs
+                db.execSQL("ALTER TABLE decision_logs ADD COLUMN latencyMillis INTEGER")
+                db.execSQL("ALTER TABLE decision_logs ADD COLUMN retryCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE decision_logs ADD COLUMN isTimeout INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE decision_logs ADD COLUMN isRateLimited429 INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE decision_logs ADD COLUMN isStructuredFailure INTEGER NOT NULL DEFAULT 0")
+
+                // P1-2: Cross-session persistent follow-up items
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS persistent_followups (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        sourceEventId TEXT,
+                        sourceSessionId TEXT,
+                        conversationId TEXT NOT NULL,
+                        conversationLabel TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        summary TEXT NOT NULL,
+                        risk TEXT NOT NULL,
+                        deadlineAtIso TEXT,
+                        deadlineAtMillis INTEGER,
+                        estimatedMaxMinutes INTEGER,
+                        status TEXT NOT NULL,
+                        lastEvaluatedSessionId TEXT,
+                        lastEvaluationNote TEXT,
+                        createdAtMillis INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_persistent_followups_status_deadlineAtMillis ON persistent_followups(status, deadlineAtMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_persistent_followups_sourceEventId ON persistent_followups(sourceEventId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_persistent_followups_conversationId_status ON persistent_followups(conversationId, status)")
+            }
+        }
+
         fun build(context: Context): LetMeSleepDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 LetMeSleepDatabase::class.java,
                 "letmesleep.db"
-            ).addMigrations(MIGRATION_1_2).build()
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
         }
     }
 }
