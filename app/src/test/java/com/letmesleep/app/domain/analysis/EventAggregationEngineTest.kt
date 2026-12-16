@@ -141,8 +141,14 @@ class EventAggregationEngineTest {
             override suspend fun testConnection(): Result<String> = Result.success("ok")
         }
         val engine = EventAggregationEngine(ai)
+        val mediumRequest = request(rev = 1).copy(
+            messages = listOf(
+                ContextMessageSnippet("m-1", "张三", "明早普通课程作业提醒，请注意查看", "2026-12-15T22:59:00+08:00")
+            ),
+            sensitivityPreset = "CATCH_UP"
+        )
         val outcome = engine.evaluate(
-            request = request(rev = 1).copy(sensitivityPreset = "CATCH_UP"),
+            request = mediumRequest,
             currentRevisionProvider = { 1 },
             priorRisk = null,
             reliableNormalWakeAt = null,

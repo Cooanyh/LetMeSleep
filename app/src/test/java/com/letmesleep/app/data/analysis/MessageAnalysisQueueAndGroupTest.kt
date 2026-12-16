@@ -103,6 +103,8 @@ class MessageAnalysisQueueAndGroupTest {
 
         override fun observePendingCountForSession(sessionId: String): Flow<Int> = flowOf(0)
         override fun observeFailedCountForSession(sessionId: String): Flow<Int> = flowOf(0)
+        override suspend fun countIncompleteTasksForSession(sessionId: String): Int =
+            tasks.values.count { it.sessionId == sessionId && it.state in setOf("PENDING", "RUNNING", "FAILED", "EXPIRED") }
         override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
         override suspend fun deleteAll() { tasks.clear() }
     }
@@ -112,6 +114,9 @@ class MessageAnalysisQueueAndGroupTest {
         override fun observeActiveSession(): Flow<RestSessionEntity?> = flowOf(active)
         override suspend fun getActiveSession(): RestSessionEntity? =
             active?.takeIf { it.state in setOf("STARTING", "ACTIVE", "DEGRADED", "RECOVERING") }
+        override suspend fun getNonTerminalSession(): RestSessionEntity? =
+            active?.takeIf { it.state in setOf("STARTING", "ACTIVE", "DEGRADED", "RECOVERING", "ENDING") }
+        override suspend fun updatePlannedEndIfActive(sessionId: String, newEndMillis: Long): Int = 0
         override fun observeLatestSession(): Flow<RestSessionEntity?> = flowOf(active)
         override fun observeRecentSessions(limit: Int): Flow<List<RestSessionEntity>> = flowOf(listOfNotNull(active))
         override suspend fun getById(id: String): RestSessionEntity? = active?.takeIf { it.id == id }
@@ -120,6 +125,8 @@ class MessageAnalysisQueueAndGroupTest {
         override suspend fun getRecentEndedSessions(limit: Int): List<RestSessionEntity> = emptyList()
         override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
         override suspend fun deleteAll() { active = null }
+        override suspend fun tryReserveAiCallBudget(sessionId: String, maxCalls: Int): Int =
+            active?.let { if (it.id == sessionId && it.aiRequestCount < maxCalls) { active = it.copy(aiRequestCount = it.aiRequestCount + 1); 1 } else 0 } ?: 0
         override suspend fun recordAiCallOutcome(sessionId: String, requests: Int, successes: Int, failures: Int, timeouts: Int, retries: Int, fallbacks: Int, promptTokens: Int?, completionTokens: Int?, totalTokens: Int?) = Unit
     }
 
@@ -127,9 +134,13 @@ class MessageAnalysisQueueAndGroupTest {
         val gaps = Collections.synchronizedList(mutableListOf<CoverageGapEntity>())
         override suspend fun insert(gap: CoverageGapEntity) { gaps.add(gap) }
         override fun observeRecent(): Flow<List<CoverageGapEntity>> = flowOf(gaps)
+        override fun observeUnresolved(): Flow<List<CoverageGapEntity>> =
+            flowOf(gaps.filter { it.endAtMillis == null })
         override fun observeForSession(sessionId: String): Flow<List<CoverageGapEntity>> = flowOf(gaps)
+        override suspend fun getForSessionSync(sessionId: String): List<CoverageGapEntity> = gaps.toList()
         override suspend fun countGapsSince(sinceMillis: Long): Int = gaps.size
         override suspend fun closeOpenGaps(endAtMillis: Long) = Unit
+        override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
         override suspend fun deleteAll() { gaps.clear() }
     }
 

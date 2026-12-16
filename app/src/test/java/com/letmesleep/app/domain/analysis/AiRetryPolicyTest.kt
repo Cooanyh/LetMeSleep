@@ -84,4 +84,23 @@ class AiRetryPolicyTest {
         assertEquals(1, calls)
         assertTrue(delays.isEmpty())
     }
+
+    @Test
+    fun `json decode failure retries at most once instead of 3 times`() = runTest {
+        var calls = 0
+        val delays = mutableListOf<Long>()
+
+        val result = AiRetryPolicy.executeWithRetry(
+            maxRetries = 3,
+            initialDelayMillis = 500L,
+            delayFn = { delays.add(it) }
+        ) {
+            calls++
+            AiCallResult.Failure("AI 请求异常: JsonDecodingException (bad json)", isTimeoutOrRateLimit = false)
+        }
+
+        assertTrue(result is AiCallResult.Failure)
+        assertEquals(2, calls)
+        assertEquals(listOf(500L), delays)
+    }
 }

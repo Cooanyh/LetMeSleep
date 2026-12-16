@@ -30,6 +30,8 @@ class AlarmExecutionTrackerTest {
             records.values.lastOrNull { it.planId == planId }
         override fun observeForSession(sessionId: String): Flow<List<AlarmExecutionRecordEntity>> =
             flowOf(records.values.filter { it.sessionId == sessionId })
+        override suspend fun getForSessionSync(sessionId: String): List<AlarmExecutionRecordEntity> =
+            records.values.filter { it.sessionId == sessionId }
         override fun observeRecent(limit: Int): Flow<List<AlarmExecutionRecordEntity>> =
             flowOf(records.values.take(limit))
         override suspend fun getRecent(limit: Int): List<AlarmExecutionRecordEntity> =

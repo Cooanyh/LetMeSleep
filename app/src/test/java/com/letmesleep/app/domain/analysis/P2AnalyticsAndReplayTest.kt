@@ -219,4 +219,60 @@ class P2AnalyticsAndReplayTest {
         )
         assertEquals(5.0, priced.currentSession?.estimatedCost ?: -1.0, 0.0001)
     }
+
+    @Test
+    fun `HistoricalSessionReplayer never sends blocked conversations to cloud AI`() = runTest {
+        val start = OffsetDateTime.parse("2026-12-16T00:00:00+08:00")
+        val end = OffsetDateTime.parse("2026-12-16T08:00:00+08:00")
+        val sess = RestSessionEntity(
+            id = "s-block-1",
+            mode = "NIGHT",
+            guardMode = "REAL",
+            startAtMillis = start.toInstant().toEpochMilli(),
+            plannedEndAtMillis = end.toInstant().toEpochMilli(),
+            actualEndAtMillis = end.toInstant().toEpochMilli(),
+            state = "COMPLETED",
+            policySnapshotJson = "{}",
+            health = "HEALTHY"
+        )
+        val blockedEv = EventEntity(
+            id = "ev-blocked",
+            sessionId = "s-block-1",
+            conversationId = "conv-blocked",
+            title = "私密会话",
+            status = "OPEN",
+            risk = "MEDIUM",
+            urgency = "CAN_WAIT",
+            completionDeadlineAtIso = null,
+            interventionDeadlineAtIso = null,
+            estimatedMaxMinutes = 10,
+            revision = 1,
+            requiresUser = "UNKNOWN",
+            reason = "local",
+            updatedAtMillis = start.plusHours(1).toInstant().toEpochMilli()
+        )
+        val calledConvLabels = mutableListOf<String>()
+        val spyAi = object : AiProvider {
+            override suspend fun analyze(request: EventAnalysisRequest): AiCallResult {
+                calledConvLabels.add(request.conversationLabel)
+                return AiCallResult.Failure("not_expected")
+            }
+            override suspend fun testConnection(): Result<String> = Result.success("ok")
+        }
+        val report = HistoricalSessionReplayer.replay(
+            session = sess,
+            events = listOf(blockedEv),
+            decisions = emptyList(),
+            evidenceByEventId = mapOf(
+                "ev-blocked" to listOf(ContextMessageSnippet("m1", "隐私联系人", "明早见", start.plusHours(1).toString()))
+            ),
+            params = ReplaySimulationParams(
+                allowCloudReanalysis = true,
+                blockedConversationIds = setOf("conv-blocked")
+            ),
+            aiProvider = spyAi
+        )
+        assertTrue(calledConvLabels.isEmpty())
+        assertFalse(report.usedCloudReanalysis)
+    }
 }

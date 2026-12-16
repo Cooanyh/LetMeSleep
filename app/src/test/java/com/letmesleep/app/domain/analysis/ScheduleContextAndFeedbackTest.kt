@@ -53,6 +53,11 @@ class ScheduleContextAndFeedbackTest {
         assertTrue(cloudProfile.weeklySchedule.isEmpty())
         assertTrue(cloudProfile.specialExceptions.isEmpty())
         assertEquals("", cloudProfile.locations)
+        assertTrue(cloudProfile.workdays.isEmpty())
+        assertEquals("", cloudProfile.normalWakeTime)
+        assertEquals(0, cloudProfile.morningPrepMinutes)
+        assertEquals(0, cloudProfile.commuteMinutes)
+        assertFalse(cloudProfile.enableScheduleInAi)
 
         val disabled = ScheduleContextBuilder.buildMinimalSummary(profile.copy(enableScheduleInAi = false), wednesday)
         assertNull(disabled)
