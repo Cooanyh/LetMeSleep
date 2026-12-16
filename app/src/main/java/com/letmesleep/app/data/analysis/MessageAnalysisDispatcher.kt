@@ -202,7 +202,8 @@ class MessageAnalysisDispatcher(
                 if (restSessionDao != null) {
                     val activeSession = restSessionDao.getActiveSession()
                     val sessionEnded = activeSession == null ||
-                        (existingTask.sessionId != null && existingTask.sessionId != activeSession.id)
+                        existingTask.sessionId == null ||
+                        existingTask.sessionId != activeSession.id
                     if (sessionEnded) {
                         analysisTaskDao?.updateTaskState(
                             messageId = messageId,
@@ -374,6 +375,48 @@ class MessageAnalysisDispatcher(
                 }
             }
             throw cancelled
+        } catch (conflict: StaleAnalysisConflictException) {
+            val now = clockMillis()
+            for (sibling in claimedSiblings) {
+                runCatching {
+                    analysisTaskDao?.updateTaskState(
+                        messageId = sibling.messageId,
+                        state = STATE_PENDING,
+                        attempts = sibling.attempts,
+                        lastError = null,
+                        nextRetryAtMillis = null,
+                        mergedIntoMessageId = null,
+                        updatedAtMillis = now
+                    )
+                }
+            }
+            val currentAttempts = (analysisTaskDao?.getByMessageId(messageId)?.attempts ?: 0) + 1
+            val exhausted = currentAttempts > MAX_STALE_CONFLICT_RETRIES
+            val nextRetryAt = if (exhausted) null else now + 250L
+            analysisTaskDao?.updateTaskState(
+                messageId = messageId,
+                state = if (exhausted) STATE_FAILED else STATE_PENDING,
+                attempts = currentAttempts,
+                lastError = conflict.message ?: "STALE_DISCARDED",
+                nextRetryAtMillis = nextRetryAt,
+                mergedIntoMessageId = null,
+                updatedAtMillis = now
+            )
+            if (exhausted) {
+                val activeSession = restSessionDao?.getActiveSession()
+                coverageGapDao?.insert(
+                    CoverageGapEntity(
+                        id = UUID.randomUUID().toString(),
+                        sessionId = activeSession?.id,
+                        startAtMillis = now,
+                        endAtMillis = now,
+                        cause = "事件并发版本冲突重试已达上限，部分消息未完成分析",
+                        severity = "MEDIUM"
+                    )
+                )
+            } else if (nextRetryAt != null) {
+                scheduleRetryDrain(nextRetryAt)
+            }
         } catch (error: Throwable) {
             val now = clockMillis()
             // Never permanently skip merged siblings when batch fails
@@ -474,7 +517,7 @@ class MessageAnalysisDispatcher(
             for (task in dueTasks) {
                 val expiredByAge = nowMillis - task.createdAtMillis > TASK_MAX_AGE_MILLIS
                 val sessionEnded = restSessionDao != null &&
-                    (activeSession == null || (task.sessionId != null && task.sessionId != activeSession.id))
+                    (activeSession == null || task.sessionId == null || task.sessionId != activeSession.id)
                 when {
                     expiredByAge || sessionEnded -> {
                         dao.updateTaskState(
@@ -524,7 +567,7 @@ class MessageAnalysisDispatcher(
             }
             val expiredByAge = nowMillis - task.createdAtMillis > TASK_MAX_AGE_MILLIS
             val sessionEnded = restSessionDao != null &&
-                (activeSession == null || (task.sessionId != null && task.sessionId != activeSession.id))
+                (activeSession == null || task.sessionId == null || task.sessionId != activeSession.id)
             when {
                 expiredByAge || sessionEnded -> {
                     dao.updateTaskState(
@@ -622,6 +665,7 @@ class MessageAnalysisDispatcher(
     companion object {
         private const val TAG = "AnalysisDispatcher"
         private const val MAX_ATTEMPTS = 3
+        private const val MAX_STALE_CONFLICT_RETRIES = 2
         private const val MAX_GROUP_BATCH_SIZE = 20
         private const val TASK_MAX_AGE_MILLIS = 30 * 60 * 1000L
         const val STATE_PENDING = "PENDING"

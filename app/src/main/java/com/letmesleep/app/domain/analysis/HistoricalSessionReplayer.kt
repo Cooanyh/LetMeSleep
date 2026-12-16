@@ -21,7 +21,8 @@ data class ReplaySimulationParams(
     val safetyBufferMinutes: Int = 15,
     val attentionWindowMinutes: Int = 60,
     val overridePlannedEndMillis: Long? = null,
-    val allowCloudReanalysis: Boolean = false // Default false: purely local replay
+    val allowCloudReanalysis: Boolean = false, // Default false: purely local replay
+    val blockedConversationIds: Set<String> = emptySet()
 )
 
 data class HistoricalReplayItem(
@@ -96,6 +97,7 @@ object HistoricalSessionReplayer {
         )
         val restMode = runCatching { RestMode.valueOf(session.mode) }.getOrDefault(RestMode.NIGHT)
         val items = mutableListOf<HistoricalReplayItem>()
+        var cloudReanalyzedCount = 0
 
         for (evId in targetEventIds) {
             val ev = eventMap[evId]
@@ -113,8 +115,14 @@ object HistoricalSessionReplayer {
             var estMax = ev?.estimatedMaxMinutes
             var baseReason = ev?.reason ?: dec?.reason.orEmpty()
 
-            // Optional cloud reanalysis ONLY when explicitly consented & enabled by user
-            if (params.allowCloudReanalysis && aiProvider != null && evidenceSnippets.isNotEmpty()) {
+            val provider = aiProvider
+            val allowCloudForEvent = params.allowCloudReanalysis &&
+                provider != null &&
+                evidenceSnippets.isNotEmpty() &&
+                ev?.conversationId !in params.blockedConversationIds
+            // Optional cloud reanalysis ONLY when explicitly consented & enabled by user and conversation is not blocked
+            if (provider != null && allowCloudForEvent) {
+                cloudReanalyzedCount++
                 val req = EventAnalysisRequest(
                     requestId = "replay-${session.id}-$evId",
                     sessionId = "replay-${session.id}",
@@ -129,10 +137,10 @@ object HistoricalSessionReplayer {
                     appliedStrategy = params.strategy,
                     conversationLabel = ev?.title ?: "历史会话",
                     messages = evidenceSnippets,
-                    allowCloudAi = true,
+                    allowCloudAi = allowCloudForEvent,
                     sensitivityPreset = params.sensitivityPreset
                 )
-                val res = aiProvider.analyze(req)
+                val res = provider.analyze(req)
                 if (res is AiCallResult.Success) {
                     val checked = DecisionValidator().validate(req, res.response)
                     if (checked is DecisionValidationResult.Valid) {
@@ -263,7 +271,7 @@ object HistoricalSessionReplayer {
         return HistoricalReplayReport(
             sessionId = session.id,
             sufficientData = true,
-            usedCloudReanalysis = params.allowCloudReanalysis && aiProvider != null,
+            usedCloudReanalysis = cloudReanalyzedCount > 0,
             items = items,
             totalTheoreticalSleepGainMinutes = items.sumOf { it.theoreticalSleepGainMinutes }
         )

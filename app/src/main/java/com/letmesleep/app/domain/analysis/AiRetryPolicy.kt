@@ -21,7 +21,12 @@ object AiRetryPolicy {
             when (val result = block(attempt)) {
                 is AiCallResult.Success -> return result
                 is AiCallResult.Failure -> {
-                    val canRetry = attempt < safeMaxRetries && isRetryableFailure(result)
+                    val maxAttemptsForFailure = if (isJsonDecodeFailure(result)) {
+                        minOf(safeMaxRetries, 1)
+                    } else {
+                        safeMaxRetries
+                    }
+                    val canRetry = attempt < maxAttemptsForFailure && isRetryableFailure(result)
                     if (!canRetry) {
                         return if (attempt > 0 && isRetryableFailure(result)) {
                             result.copy(reason = "${result.reason}（已自动重试 ${attempt} 次均失败）")
@@ -44,6 +49,10 @@ object AiRetryPolicy {
         val reason = failure.reason
         return RETRYABLE_MARKERS.any { reason.contains(it, ignoreCase = true) }
     }
+
+    private fun isJsonDecodeFailure(failure: AiCallResult.Failure): Boolean =
+        failure.reason.contains("SerializationException", ignoreCase = true) ||
+            failure.reason.contains("JsonDecodingException", ignoreCase = true)
 
     private val RETRYABLE_MARKERS = listOf(
         "HTTP 408",

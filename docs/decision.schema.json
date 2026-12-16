@@ -178,6 +178,30 @@
         "minLength": 1,
         "maxLength": 200
       }
+    },
+    "matchedEventId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 120
+    },
+    "eventTitle": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 80
+    },
+    "matchedWatchIntent": {
+      "type": "boolean"
+    },
+    "watchIntentEvidence": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200
     }
   }
 }

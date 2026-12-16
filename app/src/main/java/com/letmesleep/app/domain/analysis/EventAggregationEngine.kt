@@ -10,6 +10,18 @@ import com.letmesleep.app.domain.scheduling.WakeTimeCalculator
 import java.time.Instant
 import java.time.OffsetDateTime
 
+data class PriorEventSnapshot(
+    val eventId: String,
+    val status: EventStatus,
+    val risk: EventRisk,
+    val urgency: EventUrgency,
+    val requiresUser: TriState,
+    val completionDeadlineAtIso: String? = null,
+    val interventionDeadlineAtIso: String? = null,
+    val estimatedMaxMinutes: Int? = null,
+    val reason: String = ""
+)
+
 data class EventDecisionOutcome(
     val eventId: String,
     val revision: Int,
@@ -26,7 +38,9 @@ data class EventDecisionOutcome(
     val aiLatencyMillis: Long? = null,
     val aiIsTimeout: Boolean = false,
     val aiIsRateLimited429: Boolean = false,
-    val aiStructuredFailure: Boolean = false
+    val aiStructuredFailure: Boolean = false,
+    val preserveExistingPlan: Boolean = false,
+    val matchedTargetEventId: String? = null
 )
 
 class EventAggregationEngine(
@@ -41,11 +55,19 @@ class EventAggregationEngine(
         priorRisk: EventRisk?,
         reliableNormalWakeAt: Instant?,
         wakeConfig: WakeCalculationConfig,
-        budgetExceeded: Boolean = false
+        budgetExceeded: Boolean = false,
+        priorEvents: Map<String, PriorEventSnapshot> = emptyMap()
     ): EventDecisionOutcome {
         // Hard policies bypass AI for immediate wake or hard silence
+        val latestMsgContent = request.messages.lastOrNull()?.content.orEmpty()
         if (request.appliedStrategy == PolicyStrategy.ALWAYS_WAKE) {
             val forced = fallbackAnalyzer.analyze(request, "命中 ALWAYS_WAKE 硬规则")
+            val associatedEventId = EventMatcher.resolveTargetEventId(
+                aiMatchedEventId = null,
+                messageContent = latestMsgContent,
+                activeEvents = request.activeEvents,
+                isFallback = true
+            )
             val wake = wakeTimeCalculator.calculate(
                 WakeCalculationInput(
                     requiresUser = TriState.YES,
@@ -64,12 +86,19 @@ class EventAggregationEngine(
                 accepted = true,
                 validationStatus = "VALID",
                 modelUsed = "local-policy",
-                decision = forced,
-                wakeResult = wake
+                decision = forced.copy(matchedEventId = associatedEventId),
+                wakeResult = wake,
+                matchedTargetEventId = associatedEventId
             )
         }
 
         if (request.appliedStrategy == PolicyStrategy.NEVER_WAKE) {
+            val targetEventId = EventMatcher.resolveTargetEventId(
+                aiMatchedEventId = null,
+                messageContent = latestMsgContent,
+                activeEvents = request.activeEvents,
+                isFallback = true
+            )
             val silenced = AiDecisionResponse(
                 schemaVersion = "1.0",
                 requestId = request.requestId,
@@ -79,14 +108,15 @@ class EventAggregationEngine(
                 requiresUser = TriState.NO,
                 risk = EventRisk.LOW,
                 urgency = EventUrgency.CAN_WAIT,
-                eventStatus = EventStatus.OPEN,
+                eventStatus = if (targetEventId != null) EventStatus.CANCELLED else EventStatus.OPEN,
                 preparationRequired = TriState.NO,
                 confidence = 1.0,
                 evidenceIds = request.messages.lastOrNull()?.let { listOf(it.messageId) } ?: emptyList(),
                 deadlineEvidenceIds = emptyList(),
                 resolutionEvidenceIds = emptyList(),
                 reason = "命中 NEVER_WAKE 硬静默规则，仅记入摘要",
-                uncertainty = emptyList()
+                uncertainty = emptyList(),
+                matchedEventId = targetEventId
             )
             return EventDecisionOutcome(
                 eventId = request.eventId,
@@ -102,7 +132,8 @@ class EventAggregationEngine(
                     withinAttentionWindow = false,
                     highlightInBriefing = false,
                     explanation = "命中 NEVER_WAKE，仅加入摘要"
-                )
+                ),
+                matchedTargetEventId = targetEventId
             )
         }
 
@@ -202,22 +233,93 @@ class EventAggregationEngine(
             }
         }
 
-        // Ambiguous cancellation guard: never auto-cancel high-risk events on uncertain/untargeted messages
+        // Resolve target active event consistently across AI and fallback paths
         val latestMsgText = request.messages.lastOrNull()?.content.orEmpty()
-        val matchedActiveEvent = finalDecision.matchedEventId?.let { id ->
+        val isFallbackOutcome = validationStatus != "VALID"
+        val resolvedMatchedEventId = EventMatcher.resolveTargetEventId(
+            aiMatchedEventId = finalDecision.matchedEventId,
+            messageContent = latestMsgText,
+            activeEvents = request.activeEvents,
+            isFallback = isFallbackOutcome
+        )
+        val matchedActiveEvent = resolvedMatchedEventId?.let { id ->
             request.activeEvents.firstOrNull { it.eventId == id }
         }
-        val targetIsHighRisk = matchedActiveEvent?.risk in setOf("HIGH", "CRITICAL") ||
-            priorRisk in setOf(EventRisk.HIGH, EventRisk.CRITICAL)
+        val matchedPrior = resolvedMatchedEventId?.let { priorEvents[it] }
+        val effectivePriorRisk = matchedPrior?.risk
+            ?: matchedActiveEvent?.let { runCatching { EventRisk.valueOf(it.risk) }.getOrNull() }
+            ?: priorRisk
+        val targetIsHighRisk = effectivePriorRisk in setOf(EventRisk.HIGH, EventRisk.CRITICAL)
+
+        // Ambiguous cancellation guard: never auto-cancel high-risk events on uncertain/untargeted messages
         val isAmbiguousCancel = finalDecision.eventStatus in setOf(EventStatus.CANCELLED, EventStatus.RESOLVED) && (
-            (request.activeEvents.isNotEmpty() && finalDecision.matchedEventId == null) ||
+            (request.activeEvents.isNotEmpty() && resolvedMatchedEventId == null) ||
                 (targetIsHighRisk && (
                     finalDecision.confidence < 0.7 ||
                         finalDecision.uncertainty.isNotEmpty() ||
                         AMBIGUOUS_CANCEL_MARKERS.any { latestMsgText.contains(it, ignoreCase = true) }
                     ))
             )
-        val guardedDecision = if (isAmbiguousCancel) {
+
+        // Check whether fallback matched an existing event without a strictly stronger immediate escalation
+        val fallbackEscalatedImmediate = finalDecision.requiresUser == TriState.YES &&
+            finalDecision.risk in setOf(EventRisk.HIGH, EventRisk.CRITICAL) &&
+            finalDecision.urgency == EventUrgency.IMMEDIATE
+        val priorAlreadyImmediate = matchedPrior?.let {
+            it.risk in setOf(EventRisk.HIGH, EventRisk.CRITICAL) && it.urgency == EventUrgency.IMMEDIATE
+        } ?: (effectivePriorRisk == EventRisk.CRITICAL)
+        val preserveFallbackPrior = isFallbackOutcome &&
+            resolvedMatchedEventId != null &&
+            !(fallbackEscalatedImmediate && !priorAlreadyImmediate)
+
+        val preserveExistingPlan = (isAmbiguousCancel && resolvedMatchedEventId != null) || preserveFallbackPrior
+
+        var effectiveCompletionDt = completionDt
+        var effectiveInterventionDt = interventionDt
+
+        val guardedDecision = if (preserveExistingPlan) {
+            val restoredCompletionIso = finalDecision.completionDeadlineAt
+                ?.takeIf { !isAmbiguousCancel && !isFallbackOutcome }
+                ?: matchedPrior?.completionDeadlineAtIso
+                ?: matchedActiveEvent?.completionDeadlineAt
+            val restoredInterventionIso = finalDecision.interventionDeadlineAt
+                ?.takeIf { !isAmbiguousCancel && !isFallbackOutcome }
+                ?: matchedPrior?.interventionDeadlineAtIso
+            effectiveCompletionDt = effectiveCompletionDt?.takeIf { !isAmbiguousCancel && !isFallbackOutcome }
+                ?: restoredCompletionIso?.let { runCatching { OffsetDateTime.parse(it) }.getOrNull() }
+            effectiveInterventionDt = effectiveInterventionDt?.takeIf { !isAmbiguousCancel && !isFallbackOutcome }
+                ?: restoredInterventionIso?.let { runCatching { OffsetDateTime.parse(it) }.getOrNull() }
+
+            val restoredRisk = maxRisk(effectivePriorRisk, finalDecision.risk)
+            val restoredUrgency = when {
+                matchedPrior != null -> matchedPrior.urgency
+                effectiveCompletionDt != null || effectiveInterventionDt != null -> EventUrgency.TIME_BOUND
+                targetIsHighRisk -> EventUrgency.IMMEDIATE
+                else -> finalDecision.urgency
+            }
+            val restoredRequiresUser = matchedPrior?.requiresUser
+                ?: if (targetIsHighRisk) TriState.YES else finalDecision.requiresUser
+            val restoredDuration = finalDecision.estimatedDurationMinutes
+                ?.takeIf { !isAmbiguousCancel && !isFallbackOutcome }
+                ?: matchedPrior?.estimatedMaxMinutes?.let { EstimatedDurationMinutes(it, it) }
+            val note = if (isAmbiguousCancel) {
+                "检测到模糊取消或他人转述，保留原事件风险、截止与计划等待本人确认"
+            } else {
+                "AI 暂不可用或未通过校验，保留原事件评估与计划，本消息记为待复核补充"
+            }
+
+            finalDecision.copy(
+                matchedEventId = resolvedMatchedEventId,
+                eventStatus = EventStatus.UPDATED,
+                requiresUser = restoredRequiresUser,
+                risk = restoredRisk,
+                urgency = restoredUrgency,
+                completionDeadlineAt = restoredCompletionIso,
+                interventionDeadlineAt = restoredInterventionIso,
+                estimatedDurationMinutes = restoredDuration,
+                reason = "${finalDecision.reason}（$note）"
+            )
+        } else if (isAmbiguousCancel) {
             finalDecision.copy(
                 eventStatus = EventStatus.UPDATED,
                 requiresUser = if (targetIsHighRisk) TriState.YES else finalDecision.requiresUser,
@@ -226,7 +328,7 @@ class EventAggregationEngine(
         } else {
             finalDecision
         }.let { decision ->
-            UrgencyConsistencyGuard.enforce(request, decision)
+            if (preserveExistingPlan) decision else UrgencyConsistencyGuard.enforce(request, decision)
         }
 
         val adjustedDecision = when (request.appliedStrategy) {
@@ -327,8 +429,8 @@ class EventAggregationEngine(
                 requiresUser = adjustedDecision.requiresUser,
                 risk = adjustedDecision.risk,
                 urgency = adjustedDecision.urgency,
-                completionDeadlineAt = completionDt,
-                interventionDeadlineAt = interventionDt,
+                completionDeadlineAt = effectiveCompletionDt,
+                interventionDeadlineAt = effectiveInterventionDt,
                 estimatedDurationMaxMinutes = adjustedDecision.estimatedDurationMinutes?.max,
                 reliableNormalWakeAt = reliableNormalWakeAt,
                 config = wakeConfig,
@@ -352,8 +454,22 @@ class EventAggregationEngine(
             aiLatencyMillis = aiLatencyMillis,
             aiIsTimeout = aiIsTimeout,
             aiIsRateLimited429 = aiIsRateLimited429,
-            aiStructuredFailure = aiStructuredFailure
+            aiStructuredFailure = aiStructuredFailure,
+            preserveExistingPlan = preserveExistingPlan,
+            matchedTargetEventId = resolvedMatchedEventId
         )
+    }
+
+    private fun maxRisk(a: EventRisk?, b: EventRisk): EventRisk {
+        if (a == null) return b
+        fun rank(r: EventRisk) = when (r) {
+            EventRisk.CRITICAL -> 4
+            EventRisk.HIGH -> 3
+            EventRisk.MEDIUM -> 2
+            EventRisk.LOW -> 1
+            EventRisk.UNKNOWN -> 0
+        }
+        return if (rank(a) >= rank(b)) a else b
     }
 
     private fun detectTravelRequirement(
