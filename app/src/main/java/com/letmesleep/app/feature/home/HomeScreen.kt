@@ -1,6 +1,7 @@
 package com.letmesleep.app.feature.home
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -8,8 +9,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -37,6 +40,8 @@ import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Shield
@@ -81,8 +86,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.letmesleep.app.AppContainer
 import com.letmesleep.app.R
+import com.letmesleep.app.data.db.RestSessionEntity
 import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.domain.model.AiProviderStatus
+import com.letmesleep.app.domain.model.GuardReadinessState
 import com.letmesleep.app.domain.model.ListenerConnectionState
 import com.letmesleep.app.domain.model.SystemHealthSnapshot
 import com.letmesleep.app.domain.policy.PolicyStrategy
@@ -130,6 +137,27 @@ fun HomeScreen(
         sessionId?.let { container.database.notificationDao().observeMessagesForSession(it) }
             ?: kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsState(initial = emptyList())
+    val sessionEvents by remember(container, sessionId) {
+        sessionId?.let { container.database.eventDao().observeEventsForSession(it) }
+            ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+    val sessionDecisions by remember(container, sessionId) {
+        sessionId?.let { container.database.eventDao().observeDecisionsForSession(it) }
+            ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+    val sessionPlans by remember(container, sessionId) {
+        sessionId?.let { container.database.wakePlanDao().observePlansForSession(it) }
+            ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+    val sessionGaps by remember(container, sessionId) {
+        sessionId?.let { container.database.coverageGapDao().observeForSession(it) }
+            ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+    val conversations by remember(container) {
+        container.database.notificationDao().observeConversations()
+    }.collectAsState(initial = emptyList())
+    val queueState by container.messageAnalysisDispatcher.queueState.collectAsState()
+    val lastCapturedAtMillis by container.listenerConnectionTracker.lastCapturedAtMillis.collectAsState()
 
     val dndRuleStatus by container.dndController.ruleStatus.collectAsState()
     val aiStatus by container.aiProvider.status.collectAsState()
@@ -137,9 +165,14 @@ fun HomeScreen(
 
     var health by remember { mutableStateOf(SystemHealthSnapshot.placeholder()) }
 
-    LaunchedEffect(activeSession, dndRuleStatus, aiStatus, nlsConnected) {
+    LaunchedEffect(activeSession, dndRuleStatus, aiStatus, nlsConnected, settings) {
         health = withContext(Dispatchers.IO) {
-            container.permissionDiagnostics.inspect(dndRuleStatus, aiStatus)
+            container.permissionDiagnostics.inspectAndSyncVerification(
+                settingsRepository = container.settingsRepository,
+                settings = settings,
+                appOwnedDndRuleStatus = dndRuleStatus,
+                aiProviderStatus = aiStatus
+            )
         }
     }
 
@@ -148,7 +181,12 @@ fun HomeScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 scope.launch {
                     health = withContext(Dispatchers.IO) {
-                        container.permissionDiagnostics.inspect(dndRuleStatus, aiStatus)
+                        container.permissionDiagnostics.inspectAndSyncVerification(
+                            settingsRepository = container.settingsRepository,
+                            settings = settings,
+                            appOwnedDndRuleStatus = dndRuleStatus,
+                            aiProviderStatus = aiStatus
+                        )
                     }
                 }
             }
@@ -181,13 +219,14 @@ fun HomeScreen(
     var showNapSheet by remember { mutableStateOf(false) }
     var showWatchSheet by remember { mutableStateOf(false) }
     var showConfirmSheet by remember { mutableStateOf(false) }
+    var expandLiveCenter by remember { mutableStateOf(false) }
     var actionFeedback by remember { mutableStateOf("") }
 
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(activeSession?.id) {
+    var currentHour by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) }
+    LaunchedEffect(Unit) {
         while (true) {
-            nowMillis = System.currentTimeMillis()
-            delay(if (activeSession != null) 1000L else 30_000L)
+            currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            delay(60_000L)
         }
     }
 
@@ -357,6 +396,7 @@ fun HomeScreen(
 
     if (showWatchSheet) {
         var watchDraft by remember(settings.watchIntentText) { mutableStateOf(settings.watchIntentText) }
+        var watchOneTimeDraft by remember(settings.watchIntentOneTime) { mutableStateOf(settings.watchIntentOneTime) }
         ModalBottomSheet(
             onDismissRequest = { showWatchSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -368,37 +408,80 @@ fun HomeScreen(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("等待特定消息（可选）", style = MaterialTheme.typography.titleMedium, color = IosPalette.LabelPrimary)
+                Text("睡前交代 / 等待特定消息（可选）", style = MaterialTheme.typography.titleMedium, color = IosPalette.LabelPrimary)
                 Text(
-                    "输入睡前最挂念的一件事，AI 和本地兜底都会优先关注并及时叫醒你。",
+                    "输入睡前最挂念的一件事，仅受信任的用户交代生效；微信/QQ 消息正文不可改写此配置。",
                     style = MaterialTheme.typography.bodySmall,
                     color = IosPalette.LabelSecondary
                 )
                 OutlinedTextField(
                     value = watchDraft,
                     onValueChange = { watchDraft = it },
-                    label = { Text("例如：等老师通知明天是否到校") },
+                    label = { Text("例如：今晚我在等老师通知是否停课，如果正常上课，最晚七点叫我起来。") },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 2
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("仅本次休息有效", style = MaterialTheme.typography.bodyMedium, color = IosPalette.LabelPrimary)
+                        Text("结束休息后自动清空，不带入下一晚", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
+                    }
+                    Switch(
+                        checked = watchOneTimeDraft,
+                        onCheckedChange = { watchOneTimeDraft = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = IosPalette.Green
+                        )
+                    )
+                }
+                if (settings.savedWatchIntents.isNotEmpty()) {
+                    Text("常用交代", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(settings.savedWatchIntents) { preset ->
+                            NocturneQuickChip(
+                                label = preset.take(18),
+                                selected = watchDraft == preset,
+                                accentColor = IosPalette.Amber,
+                                onClick = { watchDraft = preset }
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     TextButton(
                         onClick = {
                             scope.launch {
-                                container.settingsRepository.updateWatchIntent("")
+                                container.settingsRepository.updateWatchIntent("", watchOneTimeDraft)
                                 showWatchSheet = false
                             }
                         },
                         modifier = Modifier.weight(1f)
                     ) { Text("清空", color = IosPalette.LabelSecondary) }
+                    OutlinedButton(
+                        enabled = watchDraft.isNotBlank(),
+                        onClick = {
+                            scope.launch {
+                                container.settingsRepository.saveWatchIntentPreset(watchDraft)
+                                container.settingsRepository.updateWatchIntent(watchDraft, watchOneTimeDraft)
+                                actionFeedback = "已保存为常用睡前交代"
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("存为常用") }
                     Button(
                         onClick = {
                             scope.launch {
-                                container.settingsRepository.updateWatchIntent(watchDraft)
+                                container.settingsRepository.updateWatchIntent(watchDraft, watchOneTimeDraft)
                                 showWatchSheet = false
                             }
                         },
@@ -491,10 +574,6 @@ fun HomeScreen(
         }
     }
 
-    val currentHour = remember(nowMillis) {
-        Calendar.getInstance().apply { timeInMillis = nowMillis }.get(Calendar.HOUR_OF_DAY)
-    }
-
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -542,33 +621,75 @@ fun HomeScreen(
             }
         }
 
-        if (activeSession == null && (!health.canStartRealGuard || aiStatus != AiProviderStatus.CONNECTED)) {
+        if (activeSession == null) {
             item {
+                val readinessLabel = when (health.readinessState) {
+                    GuardReadinessState.VERIFIED -> "已验证可真实值守"
+                    GuardReadinessState.READY -> "权限就绪，待真机响铃核验"
+                    GuardReadinessState.DEGRADED -> "部分能力受限，仅开放影子模式"
+                    GuardReadinessState.UNAVAILABLE -> "缺少关键权限，仅开放影子模式"
+                    GuardReadinessState.UNKNOWN -> "尚未完成能力检测"
+                }
+                val readinessColor = when (health.readinessState) {
+                    GuardReadinessState.VERIFIED -> IosPalette.Green
+                    GuardReadinessState.READY -> IosPalette.IceBlue
+                    GuardReadinessState.DEGRADED, GuardReadinessState.UNAVAILABLE -> IosPalette.Amber
+                    GuardReadinessState.UNKNOWN -> IosPalette.LabelSecondary
+                }
                 NocturneGlassCard(cornerRadiusDp = 16) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (!health.canStartRealGuard) {
-                            CompactStatusBadge(
-                                text = "1. 完成系统授权",
-                                icon = Icons.Default.Shield,
-                                color = IosPalette.Amber,
-                                onClick = onOpenDiagnostics,
-                                modifier = Modifier.weight(1f)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(readinessLabel, style = MaterialTheme.typography.titleSmall, color = readinessColor)
+                            Text(
+                                text = if (aiStatus == AiProviderStatus.CONNECTED) "AI 已连接" else "AI 未配置（本地兜底可用）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (aiStatus == AiProviderStatus.CONNECTED) IosPalette.Green else IosPalette.IceBlue
                             )
                         }
-                        if (aiStatus != AiProviderStatus.CONNECTED) {
-                            CompactStatusBadge(
-                                text = "2. 连接 AI 服务",
-                                icon = Icons.Default.AutoAwesome,
-                                color = IosPalette.IceBlue,
-                                onClick = onOpenSettings,
-                                modifier = Modifier.weight(1f)
+                        if (health.missingCapabilities.isNotEmpty() || health.verificationMissingReasons.isNotEmpty()) {
+                            val itemsText = (health.missingCapabilities + health.verificationMissingReasons)
+                                .take(3)
+                                .joinToString(" · ")
+                            Text(
+                                text = "待处理：$itemsText",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = IosPalette.LabelSecondary
                             )
+                        }
+                        if (!health.canStartRealGuard || aiStatus != AiProviderStatus.CONNECTED) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (!health.canStartRealGuard) {
+                                    CompactStatusBadge(
+                                        text = if (health.permissionsReady) "去核验锁屏/勿扰响铃" else "1. 完成系统授权",
+                                        icon = Icons.Default.Shield,
+                                        color = IosPalette.Amber,
+                                        onClick = onOpenDiagnostics,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (aiStatus != AiProviderStatus.CONNECTED) {
+                                    CompactStatusBadge(
+                                        text = "2. 配置 AI（可选）",
+                                        icon = Icons.Default.AutoAwesome,
+                                        color = IosPalette.IceBlue,
+                                        onClick = onOpenSettings,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -586,56 +707,109 @@ fun HomeScreen(
             ) { session ->
                 if (session != null) {
                     val isReal = session.guardMode == GuardMode.REAL.name
-                    val endLabel = session.plannedEndAtMillis?.let { clockFmt.format(Date(it)) } ?: "自然醒"
+                    val endLabel = remember(session.plannedEndAtMillis) {
+                        session.plannedEndAtMillis?.let { clockFmt.format(Date(it)) } ?: "自然醒"
+                    }
                     val modeTitle = UiFormatters.formatRestMode(session.mode)
                     val guardLabel = UiFormatters.formatGuardMode(session.guardMode)
-                    val plannedEnd = session.plannedEndAtMillis
-                    val realProgress = if (plannedEnd != null && plannedEnd > session.startAtMillis) {
-                        ((nowMillis - session.startAtMillis).toFloat() / (plannedEnd - session.startAtMillis).toFloat())
-                            .coerceIn(0.05f, 1f)
-                    } else {
-                        1f
+
+                    val convAppMap = remember(conversations) { conversations.associate { it.id to it.app } }
+                    val wechatCount = remember(sessionMessages, convAppMap) {
+                        sessionMessages.count { convAppMap[it.conversationId] == "WECHAT" }
                     }
-                    val elapsedClock = UiFormatters.formatElapsedClock(nowMillis - session.startAtMillis)
+                    val qqCount = remember(sessionMessages, convAppMap) {
+                        sessionMessages.count { convAppMap[it.conversationId] == "QQ" }
+                    }
+                    val activeEventCount = remember(sessionEvents) {
+                        sessionEvents.count { it.status in setOf("OPEN", "UPDATED") }
+                    }
+                    val analyzedCount = remember(sessionDecisions) {
+                        sessionDecisions.map { it.eventId }.distinct().size
+                    }
+                    val fallbackCount = remember(sessionDecisions, session.aiFallbackCount) {
+                        maxOf(session.aiFallbackCount, sessionDecisions.count { it.validationStatus.contains("FALLBACK") })
+                    }
+                    val activeSessionPlans = remember(sessionPlans) {
+                        sessionPlans.filter { it.state in setOf("PENDING", "SCHEDULED") }
+                    }
 
                     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            PrecisionSleepDial(
-                                progress = realProgress,
-                                primaryLabel = endLabel,
-                                secondaryLabel = "$modeTitle · $guardLabel",
-                                badgeText = "已守护 $elapsedClock",
-                                accentColor = if (isReal) IosPalette.Green else IosPalette.IceBlue,
-                                interactive = false,
-                                breathing = true
-                            )
-                        }
+                        ActiveSessionClockSection(
+                            session = session,
+                            endLabel = endLabel,
+                            modeTitle = modeTitle,
+                            guardLabel = guardLabel,
+                            isReal = isReal,
+                            messageCount = sessionMessages.size,
+                            pendingPlanCount = activeSessionPlans.size
+                        )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        IosGroupedSection(
+                            header = "值守实况中心",
+                            footer = if (wechatCount == 0 || qqCount == 0) {
+                                "提示：未收到通知不代表微信/QQ 后台链路正常；请确认对应应用通知开关已开启。"
+                            } else null
                         ) {
-                            SessionMetricCard(
-                                label = "已守护",
-                                value = UiFormatters.formatDurationChinese(nowMillis - session.startAtMillis),
-                                accent = IosPalette.IceBlue,
-                                modifier = Modifier.weight(1f)
+                            IosSettingsRow(
+                                icon = Icons.Default.NotificationsActive,
+                                iconTint = if (nlsConnected) IosPalette.Green else IosPalette.Red,
+                                title = if (expandLiveCenter) "收起实时值守实况" else "展开实时值守实况",
+                                subtitle = "监听=${if (nlsConnected) "已连接" else "未连接"} · 微信 ${wechatCount} / QQ ${qqCount} · 有效事件 ${activeEventCount}",
+                                onClick = { expandLiveCenter = !expandLiveCenter },
+                                trailing = {
+                                    Icon(
+                                        imageVector = if (expandLiveCenter) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = null,
+                                        tint = IosPalette.LabelSecondary
+                                    )
+                                }
                             )
-                            SessionMetricCard(
-                                label = "捕获消息",
-                                value = "${sessionMessages.size} 条",
-                                accent = IosPalette.AccentBlue,
-                                modifier = Modifier.weight(1f)
-                            )
-                            SessionMetricCard(
-                                label = "待唤醒",
-                                value = "${activePlans.size} 个",
-                                accent = if (activePlans.isNotEmpty()) IosPalette.Amber else IosPalette.Green,
-                                modifier = Modifier.weight(1f)
-                            )
+                            AnimatedVisibility(
+                                visible = expandLiveCenter,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
+                            ) {
+                                Column {
+                                    IosInsetDivider()
+                                    IosSettingsRow(
+                                        title = "最近消息捕获",
+                                        valueText = lastCapturedAtMillis?.let { timeFmt.format(Date(it)) } ?: "暂无",
+                                        subtitle = "微信 $wechatCount 条 · QQ $qqCount 条 · 总计 ${sessionMessages.size} 条"
+                                    )
+                                    IosInsetDivider()
+                                    IosSettingsRow(
+                                        title = "AI 服务与分析队列",
+                                        valueText = when (aiStatus) {
+                                            AiProviderStatus.CONNECTED -> "已连接"
+                                            AiProviderStatus.NOT_CONFIGURED -> "未配置(本地兜底)"
+                                            AiProviderStatus.ERROR -> "异常(本地兜底)"
+                                        },
+                                        subtitle = "已分析事件 $analyzedCount · 队列等待 ${queueState.pendingCount + queueState.runningCount} · 失败/降级 ${queueState.failedCount + fallbackCount}"
+                                    )
+                                    IosInsetDivider()
+                                    val latestValidPlan = activeSessionPlans.firstOrNull()
+                                    IosSettingsRow(
+                                        title = "最近有效唤醒计划",
+                                        valueText = latestValidPlan?.let { clockFmt.format(Date(it.targetAtMillis)) } ?: "暂无",
+                                        subtitle = latestValidPlan?.title ?: "当前无待触发唤醒计划"
+                                    )
+                                    if (!session.watchIntentSnapshot.isNullOrBlank()) {
+                                        IosInsetDivider()
+                                        IosSettingsRow(
+                                            title = "本次睡前交代",
+                                            subtitle = session.watchIntentSnapshot,
+                                            valueText = if (session.watchIntentOneTime) "仅本次" else "常驻"
+                                        )
+                                    }
+                                    IosInsetDivider()
+                                    IosSettingsRow(
+                                        title = "采集缺口与设备可靠性",
+                                        valueText = if (sessionGaps.isEmpty()) "无缺口" else "${sessionGaps.size} 条缺口",
+                                        valueColor = if (sessionGaps.isEmpty()) IosPalette.Green else IosPalette.Amber,
+                                        subtitle = health.blockingReasons.firstOrNull() ?: "能力状态：${health.readinessState.name}"
+                                    )
+                                }
+                            }
                         }
 
                         if (session.plannedEndAtMillis != null) {
@@ -709,9 +883,9 @@ fun HomeScreen(
                             }
                         )
 
-                        if (activePlans.isNotEmpty()) {
+                        if (activeSessionPlans.isNotEmpty()) {
                             IosGroupedSection(header = "待唤醒计划") {
-                                activePlans.forEachIndexed { idx, plan ->
+                                activeSessionPlans.forEachIndexed { idx, plan ->
                                     if (idx > 0) IosInsetDivider(startPaddingDp = 16)
                                     IosSettingsRow(
                                         title = plan.title,
@@ -747,10 +921,11 @@ fun HomeScreen(
                             "最长安全保护 12小时"
                         } else {
                             val targetMillis = nextOccurrenceMillis(nightWakeHour, nightWakeMinute)
-                            "预计睡 ${UiFormatters.formatDurationChinese(targetMillis - nowMillis)}"
+                            val nowIdle = System.currentTimeMillis()
+                            "预计睡 ${UiFormatters.formatDurationChinese(targetMillis - nowIdle)}"
                         }
                     } else {
-                        val wakeAt = nowMillis + napDurationMin * 60_000L
+                        val wakeAt = System.currentTimeMillis() + napDurationMin * 60_000L
                         "预计 ${clockFmt.format(Date(wakeAt))} 唤醒"
                     }
 
@@ -1031,6 +1206,74 @@ private fun SessionMetricCard(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = IosPalette.LabelSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActiveSessionClockSection(
+    session: RestSessionEntity,
+    endLabel: String,
+    modeTitle: String,
+    guardLabel: String,
+    isReal: Boolean,
+    messageCount: Int,
+    pendingPlanCount: Int
+) {
+    var nowMillis by remember(session.id) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(session.id) {
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+    val plannedEnd = session.plannedEndAtMillis
+    val realProgress = if (plannedEnd != null && plannedEnd > session.startAtMillis) {
+        ((nowMillis - session.startAtMillis).toFloat() / (plannedEnd - session.startAtMillis).toFloat())
+            .coerceIn(0.05f, 1f)
+    } else {
+        1f
+    }
+    val elapsedClock = UiFormatters.formatElapsedClock(nowMillis - session.startAtMillis)
+
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            PrecisionSleepDial(
+                progress = realProgress,
+                primaryLabel = endLabel,
+                secondaryLabel = "$modeTitle · $guardLabel",
+                badgeText = "已守护 $elapsedClock",
+                accentColor = if (isReal) IosPalette.Green else IosPalette.IceBlue,
+                interactive = false,
+                breathing = true
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SessionMetricCard(
+                label = "已守护",
+                value = UiFormatters.formatDurationChinese(nowMillis - session.startAtMillis),
+                accent = IosPalette.IceBlue,
+                modifier = Modifier.weight(1f)
+            )
+            SessionMetricCard(
+                label = "捕获消息",
+                value = "$messageCount 条",
+                accent = IosPalette.AccentBlue,
+                modifier = Modifier.weight(1f)
+            )
+            SessionMetricCard(
+                label = "待唤醒",
+                value = "$pendingPlanCount 个",
+                accent = if (pendingPlanCount > 0) IosPalette.Amber else IosPalette.Green,
+                modifier = Modifier.weight(1f)
             )
         }
     }

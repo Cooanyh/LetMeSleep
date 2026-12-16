@@ -49,6 +49,12 @@ class MvpEndToEndScenarioTest {
             plans.values.filter { it.eventId == eventId && it.state in setOf("PENDING", "SCHEDULED") }
         override suspend fun getActivePlansForSession(sessionId: String): List<WakePlanEntity> =
             plans.values.filter { it.sessionId == sessionId && it.state in setOf("PENDING", "SCHEDULED") }
+        override suspend fun getFiringPlansForSession(sessionId: String): List<WakePlanEntity> =
+            plans.values.filter { it.sessionId == sessionId && it.state == "FIRING" }
+        override suspend fun claimPlanForFiring(planId: String, expectedRevision: Int): Int = 0
+        override suspend fun hasPendingOutboxForPlan(planId: String, operation: String, planPrefix: String): Boolean =
+            outbox.values.any { it.state == "PENDING" && it.operation == operation && (it.payload == planId || it.payload.startsWith("$planId|")) }
+        override fun observePendingOutboxCount(): Flow<Int> = flowOf(0)
         override fun observeActivePlans(): Flow<List<WakePlanEntity>> = flowOf(plans.values.toList())
         override fun observePlansForSession(sessionId: String): Flow<List<WakePlanEntity>> = flowOf(plans.values.toList())
         override suspend fun getPendingOutbox(): List<OutboxOperationEntity> = outbox.values.filter { it.state == "PENDING" }

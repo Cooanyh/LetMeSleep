@@ -99,7 +99,9 @@ data class AiDecisionResponse(
     @Serializable(with = FlexibleStringListSerializer::class)
     val uncertainty: List<String> = emptyList(),
     val matchedEventId: String? = null,
-    val eventTitle: String? = null
+    val eventTitle: String? = null,
+    val matchedWatchIntent: Boolean = false,
+    val watchIntentEvidence: String? = null
 )
 
 @Serializable
@@ -157,9 +159,25 @@ data class EventAnalysisRequest(
     val sensitivityPreset: String = "BALANCED"
 )
 
+data class AiTokenUsage(
+    val promptTokens: Int,
+    val completionTokens: Int,
+    val totalTokens: Int
+)
+
 sealed interface AiCallResult {
-    data class Success(val response: AiDecisionResponse, val modelUsed: String) : AiCallResult
-    data class Failure(val reason: String, val isTimeoutOrRateLimit: Boolean = false) : AiCallResult
+    data class Success(
+        val response: AiDecisionResponse,
+        val modelUsed: String,
+        val tokenUsage: AiTokenUsage? = null,
+        val retryCount: Int = 0
+    ) : AiCallResult
+
+    data class Failure(
+        val reason: String,
+        val isTimeoutOrRateLimit: Boolean = false,
+        val retryCount: Int = 0
+    ) : AiCallResult
 }
 
 interface AiProvider {

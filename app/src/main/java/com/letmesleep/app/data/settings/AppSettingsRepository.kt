@@ -38,12 +38,17 @@ data class AppSettings(
     val lastGuardMode: String = "SHADOW",
     val lockscreenAlarmVerifiedAtMillis: Long = 0L,
     val dndAlarmVerifiedAtMillis: Long = 0L,
+    val verificationCapabilityFingerprint: String = "",
     val watchIntentText: String = "",
+    val watchIntentOneTime: Boolean = true,
+    val savedWatchIntents: List<String> = emptyList(),
     val guardSensitivityPreset: String = "BALANCED",
     val redactSensitiveBeforeAi: Boolean = true,
+    val privacyLevel: String = "STANDARD", // STANDARD | STRICT | LOCAL_ONLY
     val captureOnlyDuringRest: Boolean = false,
     val hideContentOnLockscreen: Boolean = false,
-    val aiBlockedConversationIds: Set<String> = emptySet()
+    val aiBlockedConversationIds: Set<String> = emptySet(),
+    val maxAiCallsPerSession: Int = 30
 )
 
 class AppSettingsRepository(private val context: Context) {
@@ -74,12 +79,17 @@ class AppSettingsRepository(private val context: Context) {
             lastGuardMode = prefs[KEY_LAST_GUARD_MODE] ?: "SHADOW",
             lockscreenAlarmVerifiedAtMillis = prefs[KEY_LOCKSCREEN_ALARM_VERIFIED_AT] ?: 0L,
             dndAlarmVerifiedAtMillis = prefs[KEY_DND_ALARM_VERIFIED_AT] ?: 0L,
+            verificationCapabilityFingerprint = prefs[KEY_VERIFICATION_FINGERPRINT] ?: "",
             watchIntentText = prefs[KEY_WATCH_INTENT] ?: "",
+            watchIntentOneTime = prefs[KEY_WATCH_INTENT_ONE_TIME] ?: true,
+            savedWatchIntents = (prefs[KEY_SAVED_WATCH_INTENTS] ?: emptySet()).toList().sorted(),
             guardSensitivityPreset = prefs[KEY_GUARD_SENSITIVITY] ?: "BALANCED",
             redactSensitiveBeforeAi = prefs[KEY_REDACT_BEFORE_AI] ?: true,
+            privacyLevel = prefs[KEY_PRIVACY_LEVEL] ?: "STANDARD",
             captureOnlyDuringRest = prefs[KEY_CAPTURE_ONLY_DURING_REST] ?: false,
             hideContentOnLockscreen = prefs[KEY_HIDE_ON_LOCKSCREEN] ?: false,
-            aiBlockedConversationIds = prefs[KEY_AI_BLOCKED_CONV_IDS] ?: emptySet()
+            aiBlockedConversationIds = prefs[KEY_AI_BLOCKED_CONV_IDS] ?: emptySet(),
+            maxAiCallsPerSession = (prefs[KEY_MAX_AI_CALLS_PER_SESSION] ?: 30).coerceIn(1, 200)
         )
     }
 
@@ -156,9 +166,42 @@ class AppSettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun updateWatchIntent(text: String) {
+    suspend fun updateWatchIntent(text: String, oneTime: Boolean? = null) {
         context.dataStore.edit { prefs ->
             prefs[KEY_WATCH_INTENT] = text.trim()
+            oneTime?.let { prefs[KEY_WATCH_INTENT_ONE_TIME] = it }
+        }
+    }
+
+    suspend fun clearWatchIntentIfOneTime() {
+        context.dataStore.edit { prefs ->
+            val oneTime = prefs[KEY_WATCH_INTENT_ONE_TIME] ?: true
+            if (oneTime) {
+                prefs[KEY_WATCH_INTENT] = ""
+            }
+        }
+    }
+
+    suspend fun saveWatchIntentPreset(text: String) {
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val existing = prefs[KEY_SAVED_WATCH_INTENTS]?.toMutableSet() ?: mutableSetOf()
+            existing.add(clean)
+            if (existing.size > 8) {
+                val trimmed = existing.toList().takeLast(8).toSet()
+                prefs[KEY_SAVED_WATCH_INTENTS] = trimmed
+            } else {
+                prefs[KEY_SAVED_WATCH_INTENTS] = existing
+            }
+        }
+    }
+
+    suspend fun removeWatchIntentPreset(text: String) {
+        context.dataStore.edit { prefs ->
+            val existing = prefs[KEY_SAVED_WATCH_INTENTS]?.toMutableSet() ?: mutableSetOf()
+            existing.remove(text)
+            prefs[KEY_SAVED_WATCH_INTENTS] = existing
         }
     }
 
@@ -171,12 +214,20 @@ class AppSettingsRepository(private val context: Context) {
     suspend fun updatePrivacyControls(
         redactBeforeAi: Boolean? = null,
         captureOnlyDuringRest: Boolean? = null,
-        hideOnLockscreen: Boolean? = null
+        hideOnLockscreen: Boolean? = null,
+        privacyLevel: String? = null
     ) {
         context.dataStore.edit { prefs ->
             redactBeforeAi?.let { prefs[KEY_REDACT_BEFORE_AI] = it }
             captureOnlyDuringRest?.let { prefs[KEY_CAPTURE_ONLY_DURING_REST] = it }
             hideOnLockscreen?.let { prefs[KEY_HIDE_ON_LOCKSCREEN] = it }
+            privacyLevel?.let { prefs[KEY_PRIVACY_LEVEL] = it }
+        }
+    }
+
+    suspend fun updateMaxAiCallsPerSession(maxCalls: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_MAX_AI_CALLS_PER_SESSION] = maxCalls.coerceIn(1, 200)
         }
     }
 
@@ -192,11 +243,26 @@ class AppSettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun markAlarmVerified(lockscreen: Boolean = false, dnd: Boolean = false) {
+    suspend fun markAlarmVerified(
+        lockscreen: Boolean = false,
+        dnd: Boolean = false,
+        capabilityFingerprint: String = ""
+    ) {
         val now = System.currentTimeMillis()
         context.dataStore.edit { prefs ->
             if (lockscreen) prefs[KEY_LOCKSCREEN_ALARM_VERIFIED_AT] = now
             if (dnd) prefs[KEY_DND_ALARM_VERIFIED_AT] = now
+            if (capabilityFingerprint.isNotBlank()) {
+                prefs[KEY_VERIFICATION_FINGERPRINT] = capabilityFingerprint
+            }
+        }
+    }
+
+    suspend fun invalidateAlarmVerifications() {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_LOCKSCREEN_ALARM_VERIFIED_AT] = 0L
+            prefs[KEY_DND_ALARM_VERIFIED_AT] = 0L
+            prefs[KEY_VERIFICATION_FINGERPRINT] = ""
         }
     }
 
@@ -225,11 +291,16 @@ class AppSettingsRepository(private val context: Context) {
         private val KEY_LAST_GUARD_MODE = stringPreferencesKey("last_guard_mode")
         private val KEY_LOCKSCREEN_ALARM_VERIFIED_AT = longPreferencesKey("lockscreen_alarm_verified_at")
         private val KEY_DND_ALARM_VERIFIED_AT = longPreferencesKey("dnd_alarm_verified_at")
+        private val KEY_VERIFICATION_FINGERPRINT = stringPreferencesKey("verification_capability_fingerprint")
         private val KEY_WATCH_INTENT = stringPreferencesKey("watch_intent_text")
+        private val KEY_WATCH_INTENT_ONE_TIME = booleanPreferencesKey("watch_intent_one_time")
+        private val KEY_SAVED_WATCH_INTENTS = stringSetPreferencesKey("saved_watch_intents")
         private val KEY_GUARD_SENSITIVITY = stringPreferencesKey("guard_sensitivity_preset")
         private val KEY_REDACT_BEFORE_AI = booleanPreferencesKey("redact_before_ai")
+        private val KEY_PRIVACY_LEVEL = stringPreferencesKey("privacy_level")
         private val KEY_CAPTURE_ONLY_DURING_REST = booleanPreferencesKey("capture_only_during_rest")
         private val KEY_HIDE_ON_LOCKSCREEN = booleanPreferencesKey("hide_on_lockscreen")
         private val KEY_AI_BLOCKED_CONV_IDS = stringSetPreferencesKey("ai_blocked_conv_ids")
+        private val KEY_MAX_AI_CALLS_PER_SESSION = intPreferencesKey("max_ai_calls_per_session")
     }
 }

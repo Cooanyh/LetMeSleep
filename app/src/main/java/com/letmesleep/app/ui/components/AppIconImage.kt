@@ -1,6 +1,7 @@
 package com.letmesleep.app.ui.components
 
 import android.graphics.Bitmap
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,15 +27,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 
 private object AppIconMemoryCache {
-    private val cache = ConcurrentHashMap<String, ImageBitmap>()
+    private val cache = LruCache<String, ImageBitmap>(64)
 
-    fun get(packageName: String): ImageBitmap? = cache[packageName]
+    fun get(packageName: String): ImageBitmap? = cache.get(packageName)
 
     fun put(packageName: String, bitmap: ImageBitmap) {
-        cache[packageName] = bitmap
+        cache.put(packageName, bitmap)
     }
 }
 
@@ -61,7 +62,9 @@ fun AppIconImage(
         }
     }
 
-    val shape = RoundedCornerShape(percent = 22)
+    val shape = remember { RoundedCornerShape(percent = 22) }
+    val borderColor = remember { Color.White.copy(alpha = 0.12f) }
+    val fallbackBg = remember(fallbackColor) { fallbackColor.copy(alpha = 0.2f) }
     if (iconBitmap != null) {
         Image(
             bitmap = iconBitmap!!,
@@ -70,14 +73,14 @@ fun AppIconImage(
             modifier = modifier
                 .size(size)
                 .clip(shape)
-                .border(0.5.dp, Color.White.copy(alpha = 0.12f), shape)
+                .border(0.5.dp, borderColor, shape)
         )
     } else {
         Box(
             modifier = modifier
                 .size(size)
                 .clip(shape)
-                .background(fallbackColor.copy(alpha = 0.2f)),
+                .background(fallbackBg),
             contentAlignment = Alignment.Center
         ) {
             Text(

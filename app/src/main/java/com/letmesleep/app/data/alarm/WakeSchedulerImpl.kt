@@ -34,7 +34,10 @@ class WakeSchedulerImpl(private val context: Context) : WakeScheduler {
         val alarmManager = context.getSystemService(AlarmManager::class.java)
             ?: return ScheduleResult.Failure("AlarmManager 不可用")
         return runCatching {
-            alarmManager.cancel(buildPlanPendingIntent(planId, alarmIdentity))
+            val pi = buildPlanPendingIntent(planId, alarmIdentity)
+            alarmManager.cancel(pi)
+            pi.cancel()
+            AlarmDispatchService.cancelPrepareIfRunning(context)
             ScheduleResult.Success
         }.getOrElse { err ->
             ScheduleResult.Failure("取消闹钟失败: ${err.message ?: err.javaClass.simpleName}")

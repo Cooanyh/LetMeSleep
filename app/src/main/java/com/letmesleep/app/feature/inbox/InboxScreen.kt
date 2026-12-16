@@ -317,9 +317,13 @@ fun InboxScreen(
         }
 
         item {
-            val wcCount = messages.count { it.sourceApp == SourceApp.WECHAT }
-            val qqCount = messages.count { it.sourceApp == SourceApp.QQ }
-            val otherCount = messages.count { it.sourceApp == SourceApp.OTHER }
+            val (wcCount, qqCount, otherCount) = remember(messages) {
+                Triple(
+                    messages.count { it.sourceApp == SourceApp.WECHAT },
+                    messages.count { it.sourceApp == SourceApp.QQ },
+                    messages.count { it.sourceApp == SourceApp.OTHER }
+                )
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     NocturneQuickChip(

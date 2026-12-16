@@ -6,6 +6,8 @@ import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -106,18 +108,28 @@ class RingingActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
-        val app = applicationContext as LetMeSleepApp
-        if (!AlarmRingingService.isRinging && !app.container.alarmSoundPlayer.isPlaying.value) {
+        val app = applicationContext as? LetMeSleepApp
+        val token = intent.getStringExtra(EXTRA_ALARM_TOKEN)
+        if (app == null ||
+            (!AlarmRingingService.isRinging && !app.container.alarmSoundPlayer.isPlaying.value) ||
+            (token != null && token == AlarmRingingService.lastStoppedToken)
+        ) {
             finish()
             return
         }
         configureLockscreenTurnScreenOn()
         val planId = intent.getStringExtra(EXTRA_PLAN_ID)
+        val revision = intent.getIntExtra(EXTRA_REVISION, 0)
         val title = intent.getStringExtra(EXTRA_TITLE) ?: "唤醒闹钟"
         val reason = intent.getStringExtra(EXTRA_REASON) ?: "到达计划唤醒时间"
         val latestSafeMillis = intent.getLongExtra(EXTRA_LATEST_SAFE_MILLIS, -1L)
         val repeatCount = intent.getIntExtra(EXTRA_REPEAT_COUNT, 0)
         val isTest = intent.getBooleanExtra(EXTRA_IS_TEST, false)
+        if (planId != null) {
+            CoroutineScope(Dispatchers.IO).launch {
+                app.container.alarmExecutionTracker.recordRingingActivityShown(planId, revision)
+            }
+        }
 
         val dateFmt = SimpleDateFormat("M月d日 EEEE", Locale.CHINA)
         val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
@@ -141,12 +153,12 @@ class RingingActivity : ComponentActivity() {
             val appSettings by app.container.settingsRepository.settings.collectAsState(initial = AppSettings())
             var revealLockscreenDetail by remember { mutableStateOf(false) }
             var snoozeMessage by remember { mutableStateOf("") }
-            var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+            var snoozeTickMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
             LaunchedEffect(Unit) {
                 while (true) {
-                    nowMillis = System.currentTimeMillis()
-                    delay(1000L)
+                    snoozeTickMillis = System.currentTimeMillis()
+                    delay(30_000L)
                 }
             }
 
@@ -215,25 +227,7 @@ class RingingActivity : ComponentActivity() {
 
                         Spacer(modifier = Modifier.height(32.dp))
 
-                        Text(
-                            text = clockFmt.format(Date(nowMillis)),
-                            style = MaterialTheme.typography.displayLarge.copy(
-                                fontSize = 86.sp,
-                                lineHeight = 90.sp,
-                                letterSpacing = (-3.0).sp,
-                                fontWeight = FontWeight.Light,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = Color.White,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = dateFmt.format(Date(nowMillis)),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                            color = MistGray,
-                            textAlign = TextAlign.Center
-                        )
+                        RingingClockHeader(clockFmt = clockFmt, dateFmt = dateFmt)
 
                         Spacer(modifier = Modifier.height(32.dp))
 
@@ -335,6 +329,7 @@ class RingingActivity : ComponentActivity() {
                                             val plan = app.container.database.wakePlanDao().getPlanById(planId)
                                             if (plan != null) {
                                                 app.container.database.wakePlanDao().upsertPlan(plan.copy(state = "ACKNOWLEDGED"))
+                                                app.container.alarmExecutionTracker.recordUserStopped(plan.id, plan.revision)
                                                 app.container.restSessionManager.endActiveSession()
                                             }
                                         }
@@ -345,7 +340,7 @@ class RingingActivity : ComponentActivity() {
 
                             if (!isTest && planId != null) {
                                 val nextSnoozeLabel = clockFmt.format(
-                                    Date(minOf(nowMillis + 5 * 60_000L, latestSafeMillis))
+                                    Date(minOf(snoozeTickMillis + 5 * 60_000L, latestSafeMillis))
                                 )
                                 Button(
                                     enabled = canSnooze,
@@ -404,6 +399,15 @@ class RingingActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val app = applicationContext as? LetMeSleepApp
+        val token = intent.getStringExtra(EXTRA_ALARM_TOKEN)
+        if (app == null ||
+            (!AlarmRingingService.isRinging && !app.container.alarmSoundPlayer.isPlaying.value) ||
+            (token != null && token == AlarmRingingService.lastStoppedToken)
+        ) {
+            finish()
+            return
+        }
         setIntent(intent)
         configureLockscreenTurnScreenOn()
     }
@@ -430,7 +434,42 @@ class RingingActivity : ComponentActivity() {
         const val EXTRA_LATEST_SAFE_MILLIS = "extra_latest_safe_millis"
         const val EXTRA_REPEAT_COUNT = "extra_repeat_count"
         const val EXTRA_IS_TEST = "extra_is_test"
+        const val EXTRA_REVISION = "extra_revision"
+        const val EXTRA_ALARM_TOKEN = "extra_alarm_token"
     }
+}
+
+@Composable
+private fun RingingClockHeader(
+    clockFmt: SimpleDateFormat,
+    dateFmt: SimpleDateFormat
+) {
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+    Text(
+        text = clockFmt.format(Date(nowMillis)),
+        style = MaterialTheme.typography.displayLarge.copy(
+            fontSize = 86.sp,
+            lineHeight = 90.sp,
+            letterSpacing = (-3.0).sp,
+            fontWeight = FontWeight.Light,
+            fontFeatureSettings = "tnum"
+        ),
+        color = Color.White,
+        textAlign = TextAlign.Center
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+        text = dateFmt.format(Date(nowMillis)),
+        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+        color = MistGray,
+        textAlign = TextAlign.Center
+    )
 }
 
 @Composable

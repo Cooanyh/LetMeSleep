@@ -85,6 +85,8 @@ object UiFormatters {
 
     fun formatUrgencyLabel(urgency: String): String = when (urgency.uppercase(Locale.ROOT)) {
         "IMMEDIATE" -> "立即处理"
+        "TIME_BOUND" -> "有时限"
+        "CAN_WAIT" -> "可稍后"
         "SOON" -> "近期处理"
         "FLEXIBLE" -> "时间充裕"
         "NONE" -> "无需处理"

@@ -39,6 +39,7 @@ class LetMeSleepApp : Application() {
             withTimeoutOrNull(2_000L) { container.listenerConnectionTracker.isConnected.first { it } }
         }
         container.restSessionManager.reconcileOnStartupOrSystemChange()
+        container.messageAnalysisDispatcher.recoverPendingTasks()
         Log.i("GuardRecovery", "source=$source before=$before requested=$requested after=${diagnostics.inspectNotificationListener()}")
     }
 

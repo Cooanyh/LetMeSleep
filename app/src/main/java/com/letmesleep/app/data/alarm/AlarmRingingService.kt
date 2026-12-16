@@ -15,6 +15,9 @@ import androidx.core.content.ContextCompat
 import com.letmesleep.app.LetMeSleepApp
 import com.letmesleep.app.R
 import com.letmesleep.app.feature.ringing.RingingActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class AlarmRingingService : Service() {
 
@@ -39,6 +42,13 @@ class AlarmRingingService : Service() {
                 val latestSafeMillis = intent.getLongExtra(EXTRA_LATEST_SAFE_MILLIS, -1L)
                 val repeatCount = intent.getIntExtra(EXTRA_REPEAT_COUNT, 0)
                 val isTest = intent.getBooleanExtra(EXTRA_IS_TEST, false)
+                val revision = intent.getIntExtra(EXTRA_REVISION, 0)
+                val token = buildToken(planId, revision, isTest)
+
+                if (token == lastStoppedToken && !isTest) {
+                    stopSelfResult(startId)
+                    return START_NOT_STICKY
+                }
 
                 val fullScreenIntent = Intent(this, RingingActivity::class.java).apply {
                     this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -48,6 +58,8 @@ class AlarmRingingService : Service() {
                     putExtra(RingingActivity.EXTRA_LATEST_SAFE_MILLIS, latestSafeMillis)
                     putExtra(RingingActivity.EXTRA_REPEAT_COUNT, repeatCount)
                     putExtra(RingingActivity.EXTRA_IS_TEST, isTest)
+                    putExtra(RingingActivity.EXTRA_REVISION, revision)
+                    putExtra(RingingActivity.EXTRA_ALARM_TOKEN, token)
                 }
 
                 val notification = buildAlarmNotification(
@@ -65,9 +77,29 @@ class AlarmRingingService : Service() {
                 }
                 ServiceCompat.startForeground(this, notificationId, notification, fgsType)
 
+                activeAlarmToken = token
+                if (lastStoppedToken == token) {
+                    lastStoppedToken = null
+                }
                 isRinging = true
                 acquireScreenWakeLock()
-                app?.container?.alarmSoundPlayer?.startAlarmSound()
+                val playResult = runCatching { app?.container?.alarmSoundPlayer?.startAlarmSound() }
+                if (planId != null && app != null) {
+                    val now = System.currentTimeMillis()
+                    CoroutineScope(Dispatchers.IO).launch {
+                        app.container.alarmExecutionTracker.recordForegroundServiceStarted(planId, revision, now)
+                        if (playResult.isSuccess) {
+                            app.container.alarmExecutionTracker.recordAudioStarted(planId, revision, now)
+                        } else {
+                            app.container.alarmExecutionTracker.recordAudioFailed(
+                                planId,
+                                revision,
+                                playResult.exceptionOrNull()?.javaClass?.simpleName ?: "audio_error",
+                                now
+                            )
+                        }
+                    }
+                }
                 runCatching { startActivity(fullScreenIntent) }
             }
         }
@@ -75,6 +107,8 @@ class AlarmRingingService : Service() {
     }
 
     override fun onDestroy() {
+        lastStoppedToken = activeAlarmToken ?: lastStoppedToken
+        activeAlarmToken = null
         isRinging = false
         val app = applicationContext as? LetMeSleepApp
         app?.container?.alarmSoundPlayer?.stopAlarmSound()
@@ -83,6 +117,8 @@ class AlarmRingingService : Service() {
     }
 
     private fun stopRingingAndSelf() {
+        lastStoppedToken = activeAlarmToken ?: lastStoppedToken
+        activeAlarmToken = null
         isRinging = false
         val app = applicationContext as? LetMeSleepApp
         app?.container?.alarmSoundPlayer?.stopAlarmSound()
@@ -160,6 +196,15 @@ class AlarmRingingService : Service() {
         @Volatile
         var isRinging: Boolean = false
             private set
+
+        @Volatile
+        var activeAlarmToken: String? = null
+            private set
+
+        @Volatile
+        var lastStoppedToken: String? = null
+            private set
+
         private const val ACTION_START_RINGING = "com.letmesleep.app.action.START_RINGING_SERVICE"
         private const val ACTION_STOP_RINGING = "com.letmesleep.app.action.STOP_RINGING_SERVICE"
         private const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
@@ -169,6 +214,11 @@ class AlarmRingingService : Service() {
         private const val EXTRA_LATEST_SAFE_MILLIS = "extra_latest_safe_millis"
         private const val EXTRA_REPEAT_COUNT = "extra_repeat_count"
         private const val EXTRA_IS_TEST = "extra_is_test"
+        private const val EXTRA_REVISION = "extra_revision"
+
+        fun buildToken(planId: String?, revision: Int, isTest: Boolean): String {
+            return if (isTest || planId == null) "test" else "$planId:$revision"
+        }
 
         fun start(
             context: Context,
@@ -178,7 +228,8 @@ class AlarmRingingService : Service() {
             reason: String,
             latestSafeWakeAtMillis: Long?,
             repeatCount: Int,
-            isTest: Boolean
+            isTest: Boolean,
+            revision: Int = 0
         ) {
             val intent = Intent(context, AlarmRingingService::class.java).apply {
                 action = ACTION_START_RINGING
@@ -189,11 +240,15 @@ class AlarmRingingService : Service() {
                 putExtra(EXTRA_LATEST_SAFE_MILLIS, latestSafeWakeAtMillis ?: -1L)
                 putExtra(EXTRA_REPEAT_COUNT, repeatCount)
                 putExtra(EXTRA_IS_TEST, isTest)
+                putExtra(EXTRA_REVISION, revision)
             }
             ContextCompat.startForegroundService(context, intent)
         }
 
         fun stop(context: Context) {
+            lastStoppedToken = activeAlarmToken ?: lastStoppedToken
+            activeAlarmToken = null
+            isRinging = false
             runCatching {
                 context.stopService(Intent(context, AlarmRingingService::class.java))
             }

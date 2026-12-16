@@ -32,6 +32,14 @@ enum class OverallHealth {
     UNKNOWN
 }
 
+enum class GuardReadinessState {
+    UNKNOWN,
+    READY,
+    VERIFIED,
+    DEGRADED,
+    UNAVAILABLE
+}
+
 data class SystemHealthSnapshot(
     val notificationListenerState: ListenerConnectionState,
     val postNotifications: CapabilityStatus,
@@ -44,14 +52,27 @@ data class SystemHealthSnapshot(
     val aiProviderStatus: AiProviderStatus,
     val lastCapturedAtMillis: Long?,
     val overallHealth: OverallHealth,
-    val blockingReasons: List<String>
+    val blockingReasons: List<String>,
+    val alarmChannelBypassDnd: Boolean = false,
+    val lockscreenAlarmVerified: Boolean = false,
+    val dndAlarmVerified: Boolean = false,
+    val hasBlockingFault: Boolean = false,
+    val readinessState: GuardReadinessState = GuardReadinessState.UNKNOWN,
+    val missingCapabilities: List<String> = emptyList(),
+    val verificationMissingReasons: List<String> = emptyList(),
+    val capabilityFingerprint: String = ""
 ) {
-    val canStartRealGuard: Boolean
+    val permissionsReady: Boolean
         get() = notificationListenerState == ListenerConnectionState.CONNECTED &&
             postNotifications == CapabilityStatus.GRANTED &&
             exactAlarm == CapabilityStatus.GRANTED &&
+            (fullScreenIntent == CapabilityStatus.GRANTED || fullScreenIntent == CapabilityStatus.NOT_APPLICABLE) &&
             dndPolicyAccess == CapabilityStatus.GRANTED &&
-            alarmChannelReady
+            alarmChannelReady &&
+            alarmChannelBypassDnd
+
+    val canStartRealGuard: Boolean
+        get() = readinessState == GuardReadinessState.VERIFIED
 
     companion object {
         fun placeholder(): SystemHealthSnapshot = SystemHealthSnapshot(
@@ -66,7 +87,12 @@ data class SystemHealthSnapshot(
             aiProviderStatus = AiProviderStatus.NOT_CONFIGURED,
             lastCapturedAtMillis = null,
             overallHealth = OverallHealth.UNKNOWN,
-            blockingReasons = emptyList()
+            blockingReasons = emptyList(),
+            alarmChannelBypassDnd = false,
+            lockscreenAlarmVerified = false,
+            dndAlarmVerified = false,
+            hasBlockingFault = false,
+            readinessState = GuardReadinessState.UNKNOWN
         )
     }
 }

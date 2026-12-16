@@ -166,4 +166,28 @@ class WakeTimeCalculatorTest {
         )
         assertEquals(WakeAction.SCHEDULE_WAKE, outside.action)
     }
+
+    @Test
+    fun `high risk CAN_WAIT without deadline defers to reliable normal wake instead of waking immediately`() {
+        val now = OffsetDateTime.parse("2026-12-16T08:08:00+08:00").toInstant()
+        val plannedWake = OffsetDateTime.parse("2026-12-16T09:30:00+08:00").toInstant()
+        val calc = WakeTimeCalculator(Clock.fixed(now, ZoneOffset.ofHours(8)))
+
+        val result = calc.calculate(
+            WakeCalculationInput(
+                requiresUser = TriState.YES,
+                risk = EventRisk.HIGH,
+                urgency = EventUrgency.CAN_WAIT,
+                completionDeadlineAt = null,
+                interventionDeadlineAt = null,
+                estimatedDurationMaxMinutes = 30,
+                reliableNormalWakeAt = plannedWake,
+                config = WakeCalculationConfig(preparationMinutes = 15, safetyBufferMinutes = 15)
+            )
+        )
+
+        assertEquals(WakeAction.DEFER_TO_SESSION_END, result.action)
+        org.junit.Assert.assertTrue(result.highlightInBriefing)
+        assertEquals(plannedWake, result.latestSafeWakeAt)
+    }
 }
