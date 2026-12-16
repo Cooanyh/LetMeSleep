@@ -34,25 +34,44 @@
    - 三档隐私等级（标准/严格匿名化/仅本地）、全字段脱敏与真实上传预览、睡前交代仅本次有效/常用交代/简报命中高亮、OpenAI `usage` token 解析 + 群聊 3 秒聚合 + 单次会话 AI 预算上限；
    - 消除 `HomeScreen` / `RingingActivity` 1 秒全页重组、`LocalCipher` 缓存 `SecretKey`、加解密移至 `Dispatchers.IO`、`NotificationIngestorImpl` 解密缓存与 `AppIconImage` `LruCache(64)`。
 
-## 当前验证状态
-- `testDebugUnitTest`：**18 套件 82 项测试全部通过**（0 失败，0 跳过）。
-- `assembleDebug`：构建成功，APK `app/build/outputs/apk/debug/app-debug.apk` SHA-256 = `5027918421CAA83964303694B8905935BF6EE153E9D401229F4EFB1F7D162234`。
-- `lintDebug`：0 错误，84 警告（无本轮新增高危警告，主要为 `GradleDependency` 54 与 `UseKtx` 15）。
-- 真机验证：受深夜静音限制，本轮未安装 APK 也未执行任何有声/亮屏/勿扰真机测试；20 项白天待验证场景已维护在 `docs/qa/DEVICE_TEST_CHECKLIST.md`（均标 `NOT EXECUTED`）。
+## 当前验证状态（2026-12-16 早期无声基线，历史存档）
+- `testDebugUnitTest`：**18 套件 82 项测试全部通过**（0 失败，0 跳过）（早期基线；随后误唤醒修复增至 83 项，本轮更新至 25 套件 130 项）。
+- `assembleDebug`：早期构建 APK SHA-256 = `5027918421CAA83964303694B8905935BF6EE153E9D401229F4EFB1F7D162234`（已由后续构建替换）。
+- `lintDebug`：0 错误，84 警告（早期基线；本轮最新为 0 错误，87 警告）。
+- 真机验证：当时受深夜静音限制未安装测试；最新真机验收状态见 `docs/qa/DEVICE_TEST_CHECKLIST.md`（统一使用 `PASS` / `PARTIAL` / `FAIL` / `BLOCKED` / `NOT EXECUTED`）。
 
 ---
 
 # 白天真机复测与误唤醒优化 · 2026-12-16 13:25
 
-1. **针对昨晚 8 小时实测 2 例误唤醒优化**：修复 `UiFormatters.formatUrgencyLabel` 补全 `TIME_BOUND` / `CAN_WAIT` 中文显示；优化 `OpenAiCompatibleAiProvider` 系统提示词区分常规事前叮嘱与早于起床时间的紧急截止；`WakeTimeCalculator` 对 `CAN_WAIT + HIGH + 无截止时间` 改为延后至计划起床后在简报突出提示；`BriefingScreen` 误唤醒反馈新增「保持智能策略」选项与课表背景引导。`testDebugUnitTest` 18 套件 **83 项全通过**，APK SHA-256 = `108E8C4D92BA749CA04C525CAD31D39D9722A6C025B8D158DF553DDA72AF9FF4`。
-2. **真机安装与数据库迁移**：`adb install -r` 覆盖安装至 vivo V2309A (`10AE461CPJ0062Y`)，设备包哈希与本地完全一致；Room v1→v2 非破坏性迁移成功（`PRAGMA user_version=2`，`rest_sessions=10`、`notification_records=144`、`events=33` 完整保留）。
-3. **白天真机实测通过项**（已更新至 `docs/qa/DEVICE_TEST_CHECKLIST.md`）：
-   - **#16 应用更新后自动恢复**：NLS `user 0` 实时在线，渠道 `mImportance=4, mBypassDnd=true`。
-   - **#1 / #2 锁屏与 5 分钟以上熄屏响铃**：`alarm_execution_records` 实测 `ccae75a7 | SESSION_END | USER_ACKNOWLEDGED | 67ms | NON_INTERACTIVE`，`mZenMode=ZEN_MODE_OFF`，无残留前台服务。
-   - **#5 ~ #8 微信/QQ 四类消息与常规提醒不早叫**：`com.tencent.mm` 121 条（私聊 7 / 群聊 9）、`com.tencent.mobileqq` 23 条（私聊 2 / 群聊 17），`decision_logs` 实测常规提醒输出 `IGNORE_TO_SUMMARY | VALID` 未误唤醒。
+1. **历史基线说明（昨晚 8 小时实测 2 例误唤醒优化，83 项基线）**：曾针对过往 8 小时使用记录中的 2 例误唤醒优化 `UiFormatters.formatUrgencyLabel`、`OpenAiCompatibleAiProvider` 提示词、`WakeTimeCalculator` 与 `BriefingScreen`，该阶段 `testDebugUnitTest` 为 **18 套件 83 项全通过**，APK SHA-256 = `108E8C4D92BA749CA04C525CAD31D39D9722A6C025B8D158DF553DDA72AF9FF4`。该 8 小时使用记录与正式「8 小时连续可靠性测试（`#19`，`NOT EXECUTED`）」区分记录。
+2. **此前真机安装与 v1→v2 迁移记录**：曾通过 `adb install -r` 安装至 vivo V2309A (`10AE461CPJ0062Y`)，完成 Room v1→v2 非破坏性迁移（`PRAGMA user_version=2`）；当前工程已进一步升级至 Room `v3`（非破坏性 `MIGRATION_2_3`），待新一轮真机安装验收（`#16b` `NOT EXECUTED`）。
+3. **此前真机实测与当前复测状态对照**（详见 `docs/qa/DEVICE_TEST_CHECKLIST.md`）：
+   - **#16a 应用更新后监听恢复**：`PASS`（NLS `user 0` 实时在线，渠道 `mImportance=4, mBypassDnd=true`）；**#16b Room v2→v3 迁移与活动会话闹钟恢复**：`NOT EXECUTED`。
+   - **#1 / #2 锁屏与 5 分钟以上熄屏响铃**：`PARTIAL`（此前 60s 普通测试仅验证到 `SESSION_END` 路径与无残留服务；真实 DND 穿透、全屏 UI、5m/30m 深度熄屏与最新 `v3` 构建仍待复测）。
+   - **#5 ~ #8 微信/QQ 四类消息与常规提醒**：`PARTIAL`（曾验证常规提醒输出 `IGNORE_TO_SUMMARY | VALID`；紧急联系、改期/取消及最新反漏报逻辑待真机复测）。
 
-## 下一步交接总结（可直接复制到白天新会话）
-> 请在白天可执行有声与真机测试的环境下继续 LetMeSleep 项目验证：
-> 1. 当前工作区已完成 Room v1→v2 迁移、P0-1~P0-4 可靠性加固、P1-1~P1-5 功能与性能优化，本地 `assembleDebug`、`testDebugUnitTest`（18 套件 82 项全通过）与 `lintDebug`（0 错误）均已通过，APK SHA-256 为 `5027918421CAA83964303694B8905935BF6EE153E9D401229F4EFB1F7D162234`。
-> 2. 请先检查 `git status`（注意保留工作区既有的 `hs_err_pid*.log`/`replay_pid*.log` 不提交）并确认是否提交本轮代码，随后通过 `adb install -r` 安装调试包至 vivo V2309A (`10AE461CPJ0062Y`)。
-> 3. 依次执行 `docs/qa/DEVICE_TEST_CHECKLIST.md` 第 5 节的 20 项白天真机测试（重点验证 60s/5m/30m/8h 熄屏响铃、真实勿扰穿透、微信/QQ 四类样本、改期取消不重响、进程回收与重启恢复），回填实际结果与脱敏日志证据。
+---
+
+# 核心可靠性修复、睡前检查、持续事项与误唤醒优化（本轮无声本地开发）
+
+## 已完成内容
+- **P0-1 响铃播放与嵌套 Result 修复**：新增 `AlarmAudioBackend` / `DefaultAlarmAudioBackend` / `AlarmToneHandle` / `AlarmPlaybackCoordinator.startPlayback`，消除 `AlarmRingingService` 与 `AlarmTriggerReceiver` 对 `startAlarmSound()` 的双重 `Result` 包装误报；严格区分 `_isVibrating` 与 `_isPlaying`（仅可观测音频启动后置真），并脱敏记录失败原因。
+- **P0-2 持久化分析队列防积压**：`MessageAnalysisDispatcher` 改由 Room `analysis_tasks` 驱动持续补水（`drainPendingTasks`、`scheduleRetryDrain`、`claimPendingTask` 原子领取），新增独立高优先级快车道避免 `ALWAYS_WAKE`/`NEVER_WAKE` 被积压 AI 请求阻塞，支持恢复保护运行中任务、会话结束/清理过期任务及队列积压提示。
+- **P0-3 群聊消息聚合竞态修复**：使用 `(createdAtMillis, messageId)` 确定性排序、限制 `(sessionId, conversationId)` 范围、保留完整 `mergedMessageIds` 作为 `EventEvidenceEntity`、引入 `maxGroupWaitMillis` 上限与批量失败回滚；新增 `ContextWindowBuilder` 保留活跃事件锚点证据（12 条 / 3000 字符上限），防止连续刷屏挤掉早期关键事项。
+- **P0-4 闹钟执行记录并发一致性**：`AlarmExecutionTracker` 引入 `Mutex` + `database?.withTransaction` 与唯一索引 `(planId, revision)`（`id="$planId:$revision"`），保留调度/触发/启动/音频请求/可观测音频/界面展示/用户停止时间戳，阻止迟到回调覆盖终态或把音频失败覆盖为成功，记录内容经 `SensitiveTextRedactor` 脱敏。
+- **P0-5 误唤醒与高风险漏报平衡**：调整 `UrgencyConsistencyGuard`、`WakeTimeCalculator`、`LocalFallbackAnalyzer`、`EventAggregationEngine` 与 `LocalChineseDeadlineParser`，防止 `CAN_WAIT` 误压制明确紧急信号，同时避免常规课前叮嘱/无截止提醒在自然醒模式下误早叫，补充 13+ 类合成场景回归测试。
+- **P1-1 睡前检查 & P1-2 跨会话持续关注**：新增 `PreSleepCheckRepository` 与首页「睡前检查」入口及弹窗（支持最近 1 小时/3 小时/今天/上次休息结束以来，遵守 `captureOnlyDuringRest` 与本地优先隐私边界，确认前不创建实际闹钟）；新增 `PersistentFollowUpEntity` / `PersistentFollowUpDao` 与 Room `v2→v3` 非破坏性迁移（`MIGRATION_2_3` + `3.json`）。
+- **P1-3 作息日程背景 & P1-4 误唤醒反馈细化**：扩展 `UserProfileContext` 结构化作息与 `ScheduleContextBuilder`（48h 最小摘要，防准备与通勤时长重复扣减）；`GuardFeedbackRepository` 支持 10 类细化反馈原因，新增 `FeedbackRuleSuggestionEngine`（可预览/采纳/拒绝/撤销，禁止静默自动修改）。
+- **P2-1 ~ P2-3 与 UI 精简**：新增隔离环境 `HistoricalSessionReplayer`（注入 `FakeClock`，不写库不调真实闹钟/DND）、`GuardHealthReportBuilder`、`AiQualityDashboardCalculator` 与可选用户自配 Token 单价；首页/简报/设置页补充对应入口并精简冗余灰字副标题。
+
+## 当前验证状态（本地无声）
+- `testDebugUnitTest`：**25 套件 130 项测试全部通过**（0 失败，0 跳过）。
+- `assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk` SHA-256 = `E5C090FA8021CAD9BB374A042A6D629A23C617FE6EFE0751C82D7303451F3C46`。
+- `lintDebug`：**0 错误，87 警告**（主要为既有 `GradleDependency` 54 与 `UseKtx` 18 等，无新增 error）。
+- 真机测试：本轮遵循无声开发约束，未执行任何安装、响铃、振动、DND、锁屏、重启或真实微信/QQ 测试。
+
+## 下一步交接总结（待白天真机验收）
+> 1. 当前工作区已完成 Room `v3`（非破坏性 `MIGRATION_2_3`）、P0-1~P0-5 可靠性修复、P1-1~P1-4 与 P2-1~P2-3 功能及 UI 精简，`assembleDebug`、`testDebugUnitTest`（25 套件 130 项全通过）与 `lintDebug`（0 错误，87 警告）均已通过，APK SHA-256 为 `E5C090FA8021CAD9BB374A042A6D629A23C617FE6EFE0751C82D7303451F3C46`。
+> 2. 工作区保留既有的 `hs_err_pid60016.log`、`hs_err_pid62452.log`、`replay_pid62452.log` 未提交；请通过 `adb install -r` 安装调试包至 vivo V2309A (`10AE461CPJ0062Y`) 验证 `v2→v3` 迁移（`#16b`）。
+> 3. 按 `docs/qa/DEVICE_TEST_CHECKLIST.md` 在白天执行有声及真机验收（重点复测 `#1`/`#2` 真实 DND 与深熄屏、`#3`~`#10` DND/微信 QQ/改期取消、`#16b`~`#21` 迁移/进程恢复/8h 正式测试/P1-P2 功能）。

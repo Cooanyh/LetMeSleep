@@ -2,6 +2,7 @@ package com.letmesleep.app.data.settings
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -48,7 +49,10 @@ data class AppSettings(
     val captureOnlyDuringRest: Boolean = false,
     val hideContentOnLockscreen: Boolean = false,
     val aiBlockedConversationIds: Set<String> = emptySet(),
-    val maxAiCallsPerSession: Int = 30
+    val maxAiCallsPerSession: Int = 30,
+    val aiInputPricePerMillion: Double? = null,
+    val aiOutputPricePerMillion: Double? = null,
+    val aiPriceCurrency: String = "CNY"
 )
 
 class AppSettingsRepository(private val context: Context) {
@@ -89,7 +93,10 @@ class AppSettingsRepository(private val context: Context) {
             captureOnlyDuringRest = prefs[KEY_CAPTURE_ONLY_DURING_REST] ?: false,
             hideContentOnLockscreen = prefs[KEY_HIDE_ON_LOCKSCREEN] ?: false,
             aiBlockedConversationIds = prefs[KEY_AI_BLOCKED_CONV_IDS] ?: emptySet(),
-            maxAiCallsPerSession = (prefs[KEY_MAX_AI_CALLS_PER_SESSION] ?: 30).coerceIn(1, 200)
+            maxAiCallsPerSession = (prefs[KEY_MAX_AI_CALLS_PER_SESSION] ?: 30).coerceIn(1, 200),
+            aiInputPricePerMillion = prefs[KEY_AI_INPUT_PRICE_PER_M]?.takeIf { it >= 0.0 },
+            aiOutputPricePerMillion = prefs[KEY_AI_OUTPUT_PRICE_PER_M]?.takeIf { it >= 0.0 },
+            aiPriceCurrency = prefs[KEY_AI_PRICE_CURRENCY] ?: "CNY"
         )
     }
 
@@ -231,6 +238,26 @@ class AppSettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateAiPricing(
+        inputPricePerMillion: Double?,
+        outputPricePerMillion: Double?,
+        currency: String = "CNY"
+    ) {
+        context.dataStore.edit { prefs ->
+            if (inputPricePerMillion != null && inputPricePerMillion >= 0.0) {
+                prefs[KEY_AI_INPUT_PRICE_PER_M] = inputPricePerMillion
+            } else {
+                prefs.remove(KEY_AI_INPUT_PRICE_PER_M)
+            }
+            if (outputPricePerMillion != null && outputPricePerMillion >= 0.0) {
+                prefs[KEY_AI_OUTPUT_PRICE_PER_M] = outputPricePerMillion
+            } else {
+                prefs.remove(KEY_AI_OUTPUT_PRICE_PER_M)
+            }
+            prefs[KEY_AI_PRICE_CURRENCY] = currency.ifBlank { "CNY" }.take(8)
+        }
+    }
+
     suspend fun setConversationCloudAiAllowed(conversationId: String, allowed: Boolean) {
         context.dataStore.edit { prefs ->
             val current = prefs[KEY_AI_BLOCKED_CONV_IDS]?.toMutableSet() ?: mutableSetOf()
@@ -302,5 +329,8 @@ class AppSettingsRepository(private val context: Context) {
         private val KEY_HIDE_ON_LOCKSCREEN = booleanPreferencesKey("hide_on_lockscreen")
         private val KEY_AI_BLOCKED_CONV_IDS = stringSetPreferencesKey("ai_blocked_conv_ids")
         private val KEY_MAX_AI_CALLS_PER_SESSION = intPreferencesKey("max_ai_calls_per_session")
+        private val KEY_AI_INPUT_PRICE_PER_M = doublePreferencesKey("ai_input_price_per_million")
+        private val KEY_AI_OUTPUT_PRICE_PER_M = doublePreferencesKey("ai_output_price_per_million")
+        private val KEY_AI_PRICE_CURRENCY = stringPreferencesKey("ai_price_currency")
     }
 }

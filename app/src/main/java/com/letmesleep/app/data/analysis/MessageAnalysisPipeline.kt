@@ -17,10 +17,12 @@ import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.data.settings.AppSettingsRepository
 import com.letmesleep.app.domain.analysis.ActiveEventSummary
 import com.letmesleep.app.domain.analysis.ContextMessageSnippet
+import com.letmesleep.app.domain.analysis.ContextWindowBuilder
 import com.letmesleep.app.domain.analysis.EventAnalysisRequest
 import com.letmesleep.app.domain.analysis.EventAggregationEngine
 import com.letmesleep.app.domain.analysis.EventMatcher
 import com.letmesleep.app.domain.analysis.EventRisk
+import com.letmesleep.app.domain.analysis.ScheduleContextBuilder
 import com.letmesleep.app.domain.analysis.UserProfileContext
 import com.letmesleep.app.domain.security.SensitiveTextRedactor
 import kotlinx.serialization.json.Json
@@ -101,23 +103,35 @@ class MessageAnalysisPipeline(
 
     override suspend fun triageMessage(messageId: String): AnalysisTriage? {
         val prepared = prepareTriage(messageId) ?: return null
+        val triggerPlain = cipher.decrypt(prepared.triggerMsg.contentEncrypted).orEmpty()
+        val lower = triggerPlain.lowercase()
+        val hasUrgentSignal = URGENT_BYPASS_KEYWORDS.any { lower.contains(it) } ||
+            prepared.resolvedPolicy.strategy == PolicyStrategy.HIGH_ATTENTION ||
+            (prepared.settings.watchIntentText.isNotBlank() &&
+                prepared.settings.watchIntentText
+                    .split('、', ',', '，', ';', '；', '\n', ' ')
+                    .map { it.trim().lowercase() }
+                    .filter { it.length >= 2 }
+                    .any { lower.contains(it) })
         return AnalysisTriage(
             messageId = messageId,
             conversationId = prepared.conv.id,
             strategy = prepared.resolvedPolicy.strategy,
             payload = prepared,
-            isGroupChat = prepared.conv.type == "GROUP"
+            isGroupChat = prepared.conv.type == "GROUP",
+            sessionId = prepared.activeSession.id,
+            bypassGroupDebounce = hasUrgentSignal
         )
     }
 
     override suspend fun executeFastPath(triage: AnalysisTriage) {
         val prepared = triage.payload as? PreparedMessageAnalysis ?: return
-        executePrepared(prepared)
+        executePrepared(prepared, triage.mergedMessageIds)
     }
 
     override suspend fun executeAiAnalysis(triage: AnalysisTriage) {
         val prepared = triage.payload as? PreparedMessageAnalysis ?: return
-        executePrepared(prepared)
+        executePrepared(prepared, triage.mergedMessageIds)
     }
 
     suspend fun prepareTriage(messageId: String): PreparedMessageAnalysis? {
@@ -166,10 +180,14 @@ class MessageAnalysisPipeline(
         )
     }
 
-    suspend fun executePrepared(prepared: PreparedMessageAnalysis) {
+    suspend fun executePrepared(
+        prepared: PreparedMessageAnalysis,
+        mergedMessageIds: List<String> = emptyList()
+    ) {
         val activeSession = prepared.activeSession
         val triggerMsg = prepared.triggerMsg
         val messageId = triggerMsg.id
+        val batchMessageIds = (mergedMessageIds + messageId).distinct()
         val conv = prepared.conv
         val mode = prepared.mode
         val settings = prepared.settings
@@ -197,18 +215,32 @@ class MessageAnalysisPipeline(
             allowedEventIds = activeEventsInDb.map { it.id }.toSet()
         )
 
-        val convMessages = notificationDao.getRecentMessagesForConversationSince(conv.id, activeSession.startAtMillis)
-            .sortedBy { it.receivedAtMillis }
         val zone = ZoneId.systemDefault()
-        val snippets = convMessages.map { msg ->
+        fun toSnippet(msg: MessageEntity): ContextMessageSnippet {
             val plain = cipher.decrypt(msg.contentEncrypted) ?: ""
-            ContextMessageSnippet(
+            return ContextMessageSnippet(
                 messageId = msg.id,
                 senderLabel = msg.senderLabel,
                 content = plain,
                 receivedAtIso = OffsetDateTime.ofInstant(Instant.ofEpochMilli(msg.receivedAtMillis), zone).toString()
             )
         }
+
+        val pinnedEntities = activeEventsInDb
+            .flatMap { ev -> eventDao.getEvidenceMessagesForEvent(ev.id).take(2) }
+            .distinctBy { it.id }
+            .sortedWith(compareBy<MessageEntity>({ it.receivedAtMillis }, { it.id }))
+        val batchEntities = (notificationDao.getMessagesByIds(batchMessageIds) + triggerMsg)
+            .distinctBy { it.id }
+            .sortedWith(compareBy<MessageEntity>({ it.receivedAtMillis }, { it.id }))
+        val recentEntities = notificationDao.getMessagesForConversationSince(conv.id, activeSession.startAtMillis, limit = 50)
+            .sortedWith(compareBy<MessageEntity>({ it.receivedAtMillis }, { it.id }))
+
+        val snippets = ContextWindowBuilder.build(
+            pinnedEvidenceMessages = pinnedEntities.map(::toSnippet),
+            batchMessages = batchEntities.map(::toSnippet),
+            recentMessages = recentEntities.map(::toSnippet)
+        )
         val triggerPlain = snippets.lastOrNull { it.messageId == messageId }?.content.orEmpty()
         val preMatchedId = EventMatcher.resolveTargetEventId(
             aiMatchedEventId = null,
@@ -225,13 +257,20 @@ class MessageAnalysisPipeline(
             ?.let { raw -> runCatching { Json.decodeFromString<UserProfileContext>(raw) }.getOrNull() }
             ?: UserProfileContext()
 
+        val nowDt = OffsetDateTime.now(zone)
+        val relevantScheduleSummary = ScheduleContextBuilder.buildMinimalSummary(
+            profile = userProfile,
+            now = nowDt,
+            redactSensitive = settings.redactSensitiveBeforeAi || settings.privacyLevel == "STRICT"
+        )
+
         val requestId = UUID.randomUUID().toString()
         val request = EventAnalysisRequest(
             requestId = requestId,
             sessionId = activeSession.id,
             eventId = candidateEventId,
             eventRevision = candidateRevision,
-            currentTimeIso = OffsetDateTime.now(zone).toString(),
+            currentTimeIso = nowDt.toString(),
             zoneId = zone.id,
             restMode = mode,
             plannedEndTimeIso = activeSession.plannedEndAtMillis?.let {
@@ -245,20 +284,25 @@ class MessageAnalysisPipeline(
             isPrivateChat = conv.type == "PRIVATE",
             watchIntent = activeSession.watchIntentSnapshot ?: settings.watchIntentText,
             allowCloudAi = settings.privacyLevel != "LOCAL_ONLY" && conv.id !in settings.aiBlockedConversationIds,
-            sensitivityPreset = settings.guardSensitivityPreset
+            sensitivityPreset = settings.guardSensitivityPreset,
+            relevantScheduleSummary = relevantScheduleSummary
         )
 
+        // Never double-deduct wash-up prep time: use configured W as single prep, plus commuteMinutes when travel needed.
+        val commuteMin = if (userProfile.enableScheduleInAi) userProfile.commuteMinutes.coerceIn(0, 120) else 0
         val wakeConfig = if (mode == RestMode.NIGHT) {
             WakeCalculationConfig(
                 preparationMinutes = settings.nightPrepMinutes,
                 safetyBufferMinutes = settings.nightBufferMinutes,
-                attentionWindowMinutes = settings.attentionWindowMinutes
+                attentionWindowMinutes = settings.attentionWindowMinutes,
+                commuteMinutes = commuteMin
             )
         } else {
             WakeCalculationConfig(
                 preparationMinutes = settings.napPrepMinutes,
                 safetyBufferMinutes = settings.napBufferMinutes,
-                attentionWindowMinutes = settings.attentionWindowMinutes
+                attentionWindowMinutes = settings.attentionWindowMinutes,
+                commuteMinutes = commuteMin
             )
         }
 
@@ -436,13 +480,15 @@ class MessageAnalysisPipeline(
                             watchIntentEvidence = sanitizedEvidence
                         )
                     )
-                    eventDao.insertEvidence(
-                        EventEvidenceEntity(
-                            eventId = finalEventId,
-                            messageId = messageId,
-                            relationType = if (matchedEntity == null) "PRIMARY" else "CONTEXT"
+                    batchMessageIds.forEachIndexed { idx, evMsgId ->
+                        eventDao.insertEvidence(
+                            EventEvidenceEntity(
+                                eventId = finalEventId,
+                                messageId = evMsgId,
+                                relationType = if (matchedEntity == null && idx == batchMessageIds.lastIndex) "PRIMARY" else "CONTEXT"
+                            )
                         )
-                    )
+                    }
                     eventDao.insertDecisionLog(
                         DecisionLogEntity(
                             id = UUID.randomUUID().toString(),
@@ -459,7 +505,12 @@ class MessageAnalysisPipeline(
                             createdAtMillis = System.currentTimeMillis(),
                             promptTokens = outcome.tokenUsage?.promptTokens,
                             completionTokens = outcome.tokenUsage?.completionTokens,
-                            totalTokens = outcome.tokenUsage?.totalTokens
+                            totalTokens = outcome.tokenUsage?.totalTokens,
+                            latencyMillis = outcome.aiLatencyMillis,
+                            retryCount = outcome.aiRetryCount,
+                            isTimeout = outcome.aiIsTimeout,
+                            isRateLimited429 = outcome.aiIsRateLimited429,
+                            isStructuredFailure = outcome.aiStructuredFailure
                         )
                     )
                     CommitResult(
@@ -495,5 +546,12 @@ class MessageAnalysisPipeline(
                 committed.reason
             )
         }
+    }
+
+    companion object {
+        private val URGENT_BYPASS_KEYWORDS = listOf(
+            "紧急", "救命", "立刻", "马上", "出事", "着火", "医院", "报警",
+            "快接电话", "服务器挂", "告警", "急事", "emergency", "urgent"
+        )
     }
 }

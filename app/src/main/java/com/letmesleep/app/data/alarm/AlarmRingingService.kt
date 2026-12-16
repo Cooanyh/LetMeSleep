@@ -83,7 +83,10 @@ class AlarmRingingService : Service() {
                 }
                 isRinging = true
                 acquireScreenWakeLock()
-                val playResult = runCatching { app?.container?.alarmSoundPlayer?.startAlarmSound() }
+                val playResult = AlarmPlaybackCoordinator.startPlayback(
+                    player = app?.container?.alarmSoundPlayer,
+                    isStopped = { !isRinging || activeAlarmToken != token || lastStoppedToken == token }
+                )
                 if (planId != null && app != null) {
                     val now = System.currentTimeMillis()
                     CoroutineScope(Dispatchers.IO).launch {
@@ -94,13 +97,17 @@ class AlarmRingingService : Service() {
                             app.container.alarmExecutionTracker.recordAudioFailed(
                                 planId,
                                 revision,
-                                playResult.exceptionOrNull()?.javaClass?.simpleName ?: "audio_error",
+                                playResult.exceptionOrNull()?.message
+                                    ?: playResult.exceptionOrNull()?.javaClass?.simpleName
+                                    ?: "audio_error",
                                 now
                             )
                         }
                     }
                 }
-                runCatching { startActivity(fullScreenIntent) }
+                if (isRinging && activeAlarmToken == token && lastStoppedToken != token) {
+                    runCatching { startActivity(fullScreenIntent) }
+                }
             }
         }
         return START_NOT_STICKY

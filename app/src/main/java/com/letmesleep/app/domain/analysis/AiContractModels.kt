@@ -115,15 +115,41 @@ data class ActiveEventSummary(
 )
 
 @Serializable
+data class ScheduleSlot(
+    val id: String = "",
+    val dayOfWeek: Int = 1, // 1=Monday .. 7=Sunday, 0=Every day
+    val startTime: String = "08:00",
+    val endTime: String = "09:40",
+    val label: String = "",
+    val enabled: Boolean = true
+)
+
+@Serializable
+data class SpecialDateException(
+    val id: String = "",
+    val dateIso: String = "", // yyyy-MM-dd
+    val isDayOff: Boolean = true,
+    val note: String = ""
+)
+
+@Serializable
 data class UserProfileContext(
     val aliases: String = "",
     val groups: String = "",
     val roles: String = "",
     val locations: String = "",
-    val extraContext: String = ""
+    val extraContext: String = "",
+    val enableScheduleInAi: Boolean = true,
+    val workdays: List<Int> = listOf(1, 2, 3, 4, 5),
+    val normalWakeTime: String = "07:30",
+    val morningPrepMinutes: Int = 15,
+    val commuteMinutes: Int = 15,
+    val weeklySchedule: List<ScheduleSlot> = emptyList(),
+    val specialExceptions: List<SpecialDateException> = emptyList()
 ) {
     fun isEmpty(): Boolean =
-        aliases.isBlank() && groups.isBlank() && roles.isBlank() && locations.isBlank() && extraContext.isBlank()
+        aliases.isBlank() && groups.isBlank() && roles.isBlank() && locations.isBlank() &&
+            extraContext.isBlank() && weeklySchedule.isEmpty() && specialExceptions.isEmpty()
 
     fun keywords(): List<String> = listOf(aliases, groups, roles, locations)
         .flatMap { it.split('、', ',', '，', ';', '；', '\n', ' ') }
@@ -156,7 +182,8 @@ data class EventAnalysisRequest(
     val isPrivateChat: Boolean = false,
     val watchIntent: String = "",
     val allowCloudAi: Boolean = true,
-    val sensitivityPreset: String = "BALANCED"
+    val sensitivityPreset: String = "BALANCED",
+    val relevantScheduleSummary: String? = null
 )
 
 data class AiTokenUsage(

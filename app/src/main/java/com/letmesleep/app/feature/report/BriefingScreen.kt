@@ -67,10 +67,20 @@ import com.letmesleep.app.data.db.CoverageGapEntity
 import com.letmesleep.app.data.db.DecisionLogEntity
 import com.letmesleep.app.data.db.EventEntity
 import com.letmesleep.app.data.db.SourcePolicyEntity
+import com.letmesleep.app.data.feedback.FeedbackReasonCode
+import com.letmesleep.app.data.feedback.FeedbackSuggestionActionLog
+import com.letmesleep.app.data.feedback.SuggestionDecisionState
 import com.letmesleep.app.data.feedback.WakeFeedbackType
+import com.letmesleep.app.data.settings.AppSettings
+import com.letmesleep.app.domain.analysis.AiQualityDashboardCalculator
+import com.letmesleep.app.domain.analysis.AiQualityDashboardSnapshot
+import com.letmesleep.app.domain.analysis.GuardHealthReport
+import com.letmesleep.app.domain.analysis.GuardHealthReportBuilder
+import com.letmesleep.app.domain.policy.FeedbackRuleSuggestionEngine
 import com.letmesleep.app.domain.policy.PolicyModeScope
 import com.letmesleep.app.domain.policy.PolicyScopeType
 import com.letmesleep.app.domain.policy.PolicyStrategy
+import com.letmesleep.app.domain.policy.RuleSuggestionKind
 import kotlinx.coroutines.launch
 import java.util.UUID
 import com.letmesleep.app.ui.components.AnimatedIntCounter
@@ -173,38 +183,90 @@ fun BriefingScreen(
     var expandDecisionLogs by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
+    val settings by container.settingsRepository.settings.collectAsState(initial = AppSettings())
     val feedbackRecords by container.feedbackRepository.records.collectAsState()
+    val suggestionLogs by container.feedbackRepository.suggestionLogs.collectAsState()
+    val allPolicies by remember(container) { container.database.sourcePolicyDao().observeAll() }.collectAsState(initial = emptyList())
+    val conversations by remember(container) { container.database.notificationDao().observeConversations() }.collectAsState(initial = emptyList())
+    val activeFollowUps by remember(container) { container.database.persistentFollowUpDao().observeActive() }.collectAsState(initial = emptyList())
+    val queueState by container.messageAnalysisDispatcher.queueState.collectAsState()
+
     var feedbackBanner by remember { mutableStateOf("") }
+    var expandHealthReport by remember { mutableStateOf(false) }
+    var healthReport by remember { mutableStateOf<GuardHealthReport?>(null) }
     var expandStats by remember { mutableStateOf(false) }
-    var statsDays by remember { mutableIntStateOf(7) }
+    var aiWindowTab by remember { mutableIntStateOf(0) } // 0=session, 1=7d, 2=30d
+    var aiDashboard by remember { mutableStateOf<AiQualityDashboardSnapshot?>(null) }
     var statsSummary by remember { mutableStateOf<Map<String, String>?>(null) }
 
-    LaunchedEffect(expandStats, statsDays, feedbackRecords.size, recentSessions.size) {
+    val convNameMap = remember(conversations) { conversations.associate { it.id to it.displayName } }
+    val convStrategyMap = remember(allPolicies) {
+        allPolicies
+            .filter { it.enabled && it.scopeType == PolicyScopeType.CONVERSATION.name }
+            .mapNotNull { p -> runCatching { p.scopeId to PolicyStrategy.valueOf(p.strategy) }.getOrNull() }
+            .toMap()
+    }
+    val ruleSuggestions = remember(feedbackRecords, suggestionLogs, convNameMap, convStrategyMap) {
+        FeedbackRuleSuggestionEngine.generateSuggestions(
+            records = feedbackRecords,
+            actionLogs = suggestionLogs,
+            conversationNames = convNameMap,
+            currentConversationStrategies = convStrategyMap
+        )
+    }
+
+    LaunchedEffect(expandHealthReport, activeDisplaySession, sessionMessages.size, events.size, decisions.size, gaps.size, alarmExecutions.size, feedbackRecords.size, activeFollowUps.size) {
+        if (!expandHealthReport || activeDisplaySession == null) return@LaunchedEffect
+        healthReport = withContext(Dispatchers.IO) {
+            GuardHealthReportBuilder.build(
+                session = activeDisplaySession,
+                capturedMessageCount = sessionMessages.size,
+                events = events,
+                decisions = decisions,
+                gaps = gaps,
+                alarmExecutions = alarmExecutions,
+                queueSnapshot = queueState,
+                feedbackRecords = feedbackRecords,
+                pendingFollowUpCount = activeFollowUps.size
+            )
+        }
+    }
+
+    LaunchedEffect(expandStats, aiWindowTab, activeDisplaySession, feedbackRecords.size, recentSessions.size, settings.aiInputPricePerMillion, settings.aiOutputPricePerMillion) {
         if (!expandStats) return@LaunchedEffect
-        statsSummary = withContext(Dispatchers.IO) {
-            val since = System.currentTimeMillis() - statsDays * 24L * 3600_000L
-            val sessions = container.database.restSessionDao().getSessionsSince(since)
+        withContext(Dispatchers.IO) {
+            val since30d = System.currentTimeMillis() - 30L * 24L * 3600_000L
+            val sessions30d = container.database.restSessionDao().getSessionsSince(since30d)
+            val decs30d = container.database.eventDao().getDecisionsSince(since30d)
+            aiDashboard = AiQualityDashboardCalculator.calculate(
+                currentSession = activeDisplaySession,
+                recentSessions = sessions30d,
+                recentDecisions = decs30d,
+                inputPricePerMillion = settings.aiInputPricePerMillion,
+                outputPricePerMillion = settings.aiOutputPricePerMillion,
+                currency = settings.aiPriceCurrency
+            )
+
+            val days = if (aiWindowTab == 2) 30 else 7
+            val since = System.currentTimeMillis() - days * 24L * 3600_000L
+            val sessions = sessions30d.filter { it.startAtMillis >= since }
             val totalMillis = sessions.sumOf {
                 val end = it.actualEndAtMillis ?: System.currentTimeMillis()
                 (end - it.startAtMillis).coerceAtLeast(0L)
             }
             val msgCount = container.database.notificationDao().countMessagesSince(since)
-            val decs = container.database.eventDao().getDecisionsSince(since)
+            val decs = decs30d.filter { it.createdAtMillis >= since }
             val wakeCount = decs.count { it.action == "WAKE_IMMEDIATE" || it.action == "SCHEDULE_WAKE" }
-            val fallbackCount = decs.count { it.validationStatus == "FALLBACK" || it.model.contains("fallback") }
-            val gapCount = container.database.coverageGapDao().countGapsSince(since)
             val fbRecent = feedbackRecords.filter { it.createdAtMillis >= since }
             val correctFb = fbRecent.count { it.feedbackType == WakeFeedbackType.CORRECT_WAKE }
             val falseFb = fbRecent.count { it.feedbackType == WakeFeedbackType.FALSE_WAKE }
             val missedFb = fbRecent.count { it.feedbackType == WakeFeedbackType.MISSED_WAKE }
 
-            mapOf(
+            statsSummary = mapOf(
                 "duration" to UiFormatters.formatDurationChinese(totalMillis),
                 "sessions" to "${sessions.size} 次",
                 "messages" to "$msgCount 条",
                 "wakes" to "$wakeCount 次",
-                "fallback" to "$fallbackCount 次",
-                "gaps" to "$gapCount 次",
                 "feedback" to "准确 $correctFb · 误唤醒 $falseFb · 漏提醒(已反馈) $missedFb"
             )
         }
@@ -355,10 +417,28 @@ fun BriefingScreen(
 
                 EvidenceSection(evidenceItems = evidenceItems)
 
-                val currentFeedback = feedbackRecords.firstOrNull { it.eventId == ev.id }?.feedbackType
+                if (ev.status !in setOf("CANCELLED", "RESOLVED")) {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val convLabel = convNameMap[ev.conversationId] ?: "会话"
+                                container.preSleepCheckRepository.promoteEventToFollowUp(ev, convLabel)
+                                feedbackBanner = "已加入「持续关注」，后续睡前检查将持续追踪"
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("加入跨天持续关注")
+                    }
+                }
+
+                val existingRecord = feedbackRecords.firstOrNull { it.eventId == ev.id }
+                val currentFeedback = existingRecord?.feedbackType
+                val currentReasonCode = existingRecord?.reasonCode
                 IosGroupedSection(
-                    header = "唤醒效果反馈与规则建议",
-                    footer = feedbackBanner.ifBlank { "记录每次唤醒是否准确，可一键调整该会话后续值守灵敏度" }
+                    header = "唤醒效果反馈与细化原因",
+                    footer = feedbackBanner.ifBlank { null }
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -373,7 +453,12 @@ fun BriefingScreen(
                                 selected = currentFeedback == WakeFeedbackType.CORRECT_WAKE,
                                 accentColor = IosPalette.Green,
                                 onClick = {
-                                    container.feedbackRepository.recordFeedback(ev.id, ev.conversationId, WakeFeedbackType.CORRECT_WAKE)
+                                    container.feedbackRepository.recordFeedback(
+                                        eventId = ev.id,
+                                        conversationId = ev.conversationId,
+                                        type = WakeFeedbackType.CORRECT_WAKE,
+                                        eventTitle = ev.title
+                                    )
                                     feedbackBanner = "已记录：本次唤醒准确"
                                 }
                             )
@@ -382,8 +467,14 @@ fun BriefingScreen(
                                 selected = currentFeedback == WakeFeedbackType.FALSE_WAKE,
                                 accentColor = IosPalette.Red,
                                 onClick = {
-                                    container.feedbackRepository.recordFeedback(ev.id, ev.conversationId, WakeFeedbackType.FALSE_WAKE)
-                                    feedbackBanner = "已记录：误唤醒。建议下方降低该会话关注度"
+                                    container.feedbackRepository.recordFeedback(
+                                        eventId = ev.id,
+                                        conversationId = ev.conversationId,
+                                        type = WakeFeedbackType.FALSE_WAKE,
+                                        reasonCode = currentReasonCode ?: FeedbackReasonCode.OTHER,
+                                        eventTitle = ev.title
+                                    )
+                                    feedbackBanner = "请选择下方具体原因，帮助后续优化"
                                 }
                             )
                             NocturneQuickChip(
@@ -391,72 +482,45 @@ fun BriefingScreen(
                                 selected = currentFeedback == WakeFeedbackType.MISSED_WAKE,
                                 accentColor = IosPalette.Amber,
                                 onClick = {
-                                    container.feedbackRepository.recordFeedback(ev.id, ev.conversationId, WakeFeedbackType.MISSED_WAKE)
-                                    feedbackBanner = "已记录：人工反馈漏提醒。建议下方提高该会话关注度"
+                                    container.feedbackRepository.recordFeedback(
+                                        eventId = ev.id,
+                                        conversationId = ev.conversationId,
+                                        type = WakeFeedbackType.MISSED_WAKE,
+                                        reasonCode = FeedbackReasonCode.SHOULD_HAVE_REMINDED,
+                                        eventTitle = ev.title
+                                    )
+                                    feedbackBanner = "已记录漏提醒样本"
                                 }
                             )
                         }
-                        if (currentFeedback == WakeFeedbackType.FALSE_WAKE) {
-                            Text(
-                                text = "提示：若此群本身重要（如导员/课程群）只是叫早了，建议保持「智能联合判断」，并在「设置 → 个人身份与关联背景」补充课表与作息时间（例如：周三3.4节10:00上课）。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = IosPalette.LabelSecondary
-                            )
-                            Button(
-                                onClick = {
-                                    scope.launch {
-                                        container.database.sourcePolicyDao().upsert(
-                                            SourcePolicyEntity(
-                                                id = UUID.randomUUID().toString(),
-                                                scopeType = PolicyScopeType.CONVERSATION.name,
-                                                scopeId = ev.conversationId,
-                                                mode = PolicyModeScope.ALL.name,
-                                                strategy = PolicyStrategy.LOW_ATTENTION.name,
-                                                enabled = true,
-                                                updatedAtMillis = System.currentTimeMillis()
-                                            )
-                                        )
-                                        feedbackBanner = "已采纳建议：将该会话设为「尽量静默 (LOW_ATTENTION)」"
-                                    }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = IosPalette.ElevatedSurface),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("采纳建议：将该会话设为「尽量静默」")
+                        if (currentFeedback == WakeFeedbackType.FALSE_WAKE || currentFeedback == WakeFeedbackType.MISSED_WAKE) {
+                            Text("细化反馈原因", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
+                            val reasonList = if (currentFeedback == WakeFeedbackType.MISSED_WAKE) {
+                                listOf(FeedbackReasonCode.SHOULD_HAVE_REMINDED, FeedbackReasonCode.WRONG_TIME, FeedbackReasonCode.OTHER)
+                            } else {
+                                FeedbackReasonCode.entries.filter { it != FeedbackReasonCode.SHOULD_HAVE_REMINDED }
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    feedbackBanner = "已保留当前智能策略，建议在设置中补充课表/作息背景减少早叫"
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text("保持智能策略（仅记作误唤醒样本）")
-                            }
-                        } else if (currentFeedback == WakeFeedbackType.MISSED_WAKE) {
-                            Button(
-                                onClick = {
-                                    scope.launch {
-                                        container.database.sourcePolicyDao().upsert(
-                                            SourcePolicyEntity(
-                                                id = UUID.randomUUID().toString(),
-                                                scopeType = PolicyScopeType.CONVERSATION.name,
-                                                scopeId = ev.conversationId,
-                                                mode = PolicyModeScope.ALL.name,
-                                                strategy = PolicyStrategy.HIGH_ATTENTION.name,
-                                                enabled = true,
-                                                updatedAtMillis = System.currentTimeMillis()
+                                reasonList.forEach { code ->
+                                    NocturneQuickChip(
+                                        label = code.label,
+                                        selected = currentReasonCode == code,
+                                        accentColor = IosPalette.IceBlue,
+                                        onClick = {
+                                            container.feedbackRepository.recordFeedback(
+                                                eventId = ev.id,
+                                                conversationId = ev.conversationId,
+                                                type = currentFeedback,
+                                                reasonCode = code,
+                                                eventTitle = ev.title
                                             )
-                                        )
-                                        feedbackBanner = "已采纳建议：将该会话设为「高关注判断 (HIGH_ATTENTION)」"
-                                    }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = IosPalette.Amber),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("采纳建议：将该会话设为「高关注判断」")
+                                            feedbackBanner = "已记录细化原因：${code.label}"
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -641,7 +705,6 @@ fun BriefingScreen(
         item {
             Column(modifier = Modifier.padding(horizontal = 4.dp)) {
                 Text("休息简报", style = MaterialTheme.typography.headlineMedium, color = IosPalette.LabelPrimary)
-                Text("醒来后 3 秒看懂：重点待办、拦下的消息与安全状态", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
             }
         }
 
@@ -955,16 +1018,187 @@ fun BriefingScreen(
             }
         }
 
+        if (ruleSuggestions.isNotEmpty()) {
+            item {
+                IosGroupedSection(
+                    header = "智能规则建议 (${ruleSuggestions.size})",
+                    footer = "所有建议仅作用于单个会话，需本人确认，支持拒绝与撤销。"
+                ) {
+                    ruleSuggestions.forEachIndexed { idx, sugg ->
+                        if (idx > 0) IosInsetDivider()
+                        val actionLog = suggestionLogs.firstOrNull { it.suggestionId == sugg.suggestionId }
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(sugg.title, style = MaterialTheme.typography.titleSmall, color = IosPalette.LabelPrimary, modifier = Modifier.weight(1f))
+                                sugg.statusLabel?.let { lbl ->
+                                    Text(lbl, style = MaterialTheme.typography.labelSmall, color = IosPalette.IceBlue)
+                                }
+                            }
+                            Text(sugg.explanation, style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (actionLog?.state == SuggestionDecisionState.ACCEPTED && sugg.targetStrategy != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                val now = System.currentTimeMillis()
+                                                if (actionLog.previousPolicyId != null && actionLog.previousStrategy != null) {
+                                                    container.database.sourcePolicyDao().upsert(
+                                                        SourcePolicyEntity(
+                                                            id = actionLog.previousPolicyId,
+                                                            scopeType = PolicyScopeType.CONVERSATION.name,
+                                                            scopeId = sugg.conversationId,
+                                                            mode = PolicyModeScope.ALL.name,
+                                                            strategy = actionLog.previousStrategy,
+                                                            enabled = actionLog.previousEnabled ?: true,
+                                                            updatedAtMillis = now
+                                                        )
+                                                    )
+                                                } else if (actionLog.appliedPolicyId != null) {
+                                                    container.database.sourcePolicyDao().deleteById(actionLog.appliedPolicyId)
+                                                }
+                                                container.feedbackRepository.recordSuggestionAction(
+                                                    actionLog.copy(state = SuggestionDecisionState.REVERTED, updatedAtMillis = now)
+                                                )
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) { Text("撤销调整") }
+                                } else {
+                                    if (sugg.targetStrategy != null) {
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    val now = System.currentTimeMillis()
+                                                    val prev = allPolicies.firstOrNull {
+                                                        it.scopeType == PolicyScopeType.CONVERSATION.name &&
+                                                            it.scopeId == sugg.conversationId &&
+                                                            it.mode == PolicyModeScope.ALL.name
+                                                    }
+                                                    val targetId = prev?.id ?: UUID.randomUUID().toString()
+                                                    container.database.sourcePolicyDao().upsert(
+                                                        SourcePolicyEntity(
+                                                            id = targetId,
+                                                            scopeType = PolicyScopeType.CONVERSATION.name,
+                                                            scopeId = sugg.conversationId,
+                                                            mode = PolicyModeScope.ALL.name,
+                                                            strategy = sugg.targetStrategy.name,
+                                                            enabled = true,
+                                                            updatedAtMillis = now
+                                                        )
+                                                    )
+                                                    container.feedbackRepository.recordSuggestionAction(
+                                                        FeedbackSuggestionActionLog(
+                                                            suggestionId = sugg.suggestionId,
+                                                            conversationId = sugg.conversationId,
+                                                            state = SuggestionDecisionState.ACCEPTED,
+                                                            suggestedStrategy = sugg.targetStrategy.name,
+                                                            previousPolicyId = prev?.id,
+                                                            previousStrategy = prev?.strategy,
+                                                            previousEnabled = prev?.enabled,
+                                                            appliedPolicyId = targetId,
+                                                            updatedAtMillis = now
+                                                        )
+                                                    )
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) { Text("预览并采纳") }
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            container.feedbackRepository.recordSuggestionAction(
+                                                FeedbackSuggestionActionLog(
+                                                    suggestionId = sugg.suggestionId,
+                                                    conversationId = sugg.conversationId,
+                                                    state = SuggestionDecisionState.REJECTED,
+                                                    suggestedStrategy = sugg.targetStrategy?.name ?: sugg.kind.name,
+                                                    updatedAtMillis = System.currentTimeMillis()
+                                                )
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) { Text("拒绝建议") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (activeDisplaySession != null) {
+            item {
+                IosGroupedSection(
+                    header = "值守健康报告",
+                    footer = if (expandHealthReport) healthReport?.zeroGapsDisclaimer else null
+                ) {
+                    IosSettingsRow(
+                        icon = Icons.Default.CheckCircle,
+                        iconTint = IosPalette.Green,
+                        title = if (expandHealthReport) "收起值守健康报告" else "展开本次值守健康报告",
+                        subtitle = "采集、分析降级、有效唤醒、延迟与遗留追踪",
+                        onClick = { expandHealthReport = !expandHealthReport },
+                        trailing = { RotatingChevron(expanded = expandHealthReport) }
+                    )
+                    AnimatedVisibility(
+                        visible = expandHealthReport,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        healthReport?.let { hr ->
+                            Column {
+                                IosInsetDivider()
+                                IosSettingsRow(title = "总值守时长", valueText = UiFormatters.formatDurationChinese(hr.totalGuardDurationMillis))
+                                IosInsetDivider(startPaddingDp = 16)
+                                IosSettingsRow(title = "实际采集消息 / 队列积压", valueText = "${hr.capturedMessageCount} 条 / ${hr.taskBacklogCount} 条")
+                                IosInsetDivider(startPaddingDp = 16)
+                                IosSettingsRow(title = "分析成功 / 失败", valueText = "${hr.analysisSuccessCount} / ${hr.analysisFailureCount}")
+                                IosInsetDivider(startPaddingDp = 16)
+                                IosSettingsRow(title = "AI 调用 / 本地降级", valueText = "${hr.aiModelCallCount} 次 / ${hr.localFallbackCount} 次")
+                                IosInsetDivider(startPaddingDp = 16)
+                                IosSettingsRow(title = "已知采集缺口", valueText = "${hr.knownGapCount} 条")
+                                IosInsetDivider(startPaddingDp = 16)
+                                val delayStr = if (hr.avgAlarmDelayMillis != null) {
+                                    "均值 ${hr.avgAlarmDelayMillis}ms · 最大 ${hr.maxAlarmDelayMillis}ms"
+                                } else "无记录"
+                                IosSettingsRow(title = "有效唤醒 / 闹钟延迟", valueText = "${hr.effectiveWakeCount} 次 ($delayStr)")
+                                IosInsetDivider(startPaddingDp = 16)
+                                IosSettingsRow(title = "反馈误唤醒 / 漏提醒", valueText = "${hr.confirmedFalseWakeCount} / ${hr.confirmedMissedWakeCount}")
+                                IosInsetDivider(startPaddingDp = 16)
+                                IosSettingsRow(
+                                    title = "睡前交代 / 待处理持续事项",
+                                    valueText = "${if (hr.unmatchedWatchIntent) "未命中" else "正常"} / ${hr.pendingFollowUpCount} 项"
+                                )
+                                Text(
+                                    text = hr.alarmAudioDisclaimer,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = IosPalette.LabelTertiary,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             IosGroupedSection(
-                header = "值守复盘与可信度统计",
-                footer = "注：漏提醒仅统计你主动标记反馈的事项，未观测到的情况不计为零漏报。"
+                header = "AI 质量与成本仪表板",
+                footer = "Token 仅在接口返回真实用量时统计；费用仅在填写自定义单价后估算。"
             ) {
                 IosSettingsRow(
                     icon = Icons.Default.AutoAwesome,
                     iconTint = IosPalette.IceBlue,
-                    title = if (expandStats) "收起值守复盘统计" else "展开近 $statsDays 天值守复盘统计",
-                    subtitle = "汇总值守时长、唤醒准确率、AI 降级与监听中断",
+                    title = if (expandStats) "收起 AI 质量与复盘统计" else "展开 AI 质量与复盘统计",
+                    subtitle = "成功率、延迟 P95、超时/429、Token 与趋势",
                     onClick = { expandStats = !expandStats },
                     trailing = { RotatingChevron(expanded = expandStats) }
                 )
@@ -978,25 +1212,45 @@ fun BriefingScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            NocturneQuickChip(
-                                label = "近 7 天",
-                                selected = statsDays == 7,
-                                onClick = { statsDays = 7 }
+                            NocturneQuickChip(label = "本次", selected = aiWindowTab == 0, onClick = { aiWindowTab = 0 })
+                            NocturneQuickChip(label = "近 7 天", selected = aiWindowTab == 1, onClick = { aiWindowTab = 1 })
+                            NocturneQuickChip(label = "近 30 天", selected = aiWindowTab == 2, onClick = { aiWindowTab = 2 })
+                        }
+                        val activeWin = when (aiWindowTab) {
+                            0 -> aiDashboard?.currentSession ?: aiDashboard?.last7Days
+                            1 -> aiDashboard?.last7Days
+                            else -> aiDashboard?.last30Days
+                        }
+                        activeWin?.let { m ->
+                            IosSettingsRow(title = "AI 调用次数 / 成功率", valueText = "${m.totalCalls} 次 · ${m.successRatePercent?.let { "$it%" } ?: "未知"}")
+                            IosInsetDivider(startPaddingDp = 16)
+                            IosSettingsRow(title = "超时 / HTTP 429 / 结构化失败", valueText = "${m.timeoutCount} / ${m.rateLimit429Count} / ${m.structuredFailureCount}")
+                            IosInsetDivider(startPaddingDp = 16)
+                            IosSettingsRow(
+                                title = "平均延迟 / P95 延迟",
+                                valueText = "${m.avgLatencyMillis?.let { "${it}ms" } ?: "未知"} / ${m.p95LatencyMillis?.let { "${it}ms" } ?: "未知"}"
                             )
-                            NocturneQuickChip(
-                                label = "近 30 天",
-                                selected = statsDays == 30,
-                                onClick = { statsDays = 30 }
-                            )
+                            IosInsetDivider(startPaddingDp = 16)
+                            IosSettingsRow(title = "重试 / 本地降级", valueText = "${m.retryCount} / ${m.fallbackCount} 次")
+                            IosInsetDivider(startPaddingDp = 16)
+                            val tokenText = if (m.totalTokens != null) {
+                                "输入 ${m.promptTokens ?: "未知"} · 输出 ${m.completionTokens ?: "未知"} · 总 ${m.totalTokens}"
+                            } else "未知（模型未返回用量）"
+                            IosSettingsRow(title = "Token 用量", valueText = tokenText)
+                            m.estimatedCost?.let { cost ->
+                                IosInsetDivider(startPaddingDp = 16)
+                                IosSettingsRow(
+                                    title = "估算费用（按自设单价）",
+                                    valueText = String.format(Locale.US, "%.4f %s", cost, m.costCurrency),
+                                    valueColor = IosPalette.Amber
+                                )
+                            }
                         }
                         statsSummary?.let { st ->
-                            IosSettingsRow(title = "累计值守时长", valueText = "${st["duration"]} (${st["sessions"]})")
                             IosInsetDivider(startPaddingDp = 16)
-                            IosSettingsRow(title = "捕获通知 / 主动唤醒", valueText = "${st["messages"]} / ${st["wakes"]}")
+                            IosSettingsRow(title = "休息汇总 (${st["sessions"]})", valueText = "${st["duration"]} · ${st["messages"]}")
                             IosInsetDivider(startPaddingDp = 16)
                             IosSettingsRow(title = "反馈复盘", valueText = st["feedback"].orEmpty(), valueColor = IosPalette.IceBlue)
-                            IosInsetDivider(startPaddingDp = 16)
-                            IosSettingsRow(title = "AI 降级 / 监听中断", valueText = "${st["fallback"]} / ${st["gaps"]}")
                         }
                     }
                 }

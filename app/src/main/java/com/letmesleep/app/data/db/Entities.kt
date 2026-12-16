@@ -187,7 +187,12 @@ data class DecisionLogEntity(
     val createdAtMillis: Long,
     val promptTokens: Int? = null,
     val completionTokens: Int? = null,
-    val totalTokens: Int? = null
+    val totalTokens: Int? = null,
+    val latencyMillis: Long? = null,
+    val retryCount: Int = 0,
+    val isTimeout: Boolean = false,
+    val isRateLimited429: Boolean = false,
+    val isStructuredFailure: Boolean = false
 )
 
 @Entity(
@@ -248,7 +253,8 @@ data class CoverageGapEntity(
     tableName = "analysis_tasks",
     indices = [
         Index(value = ["state", "createdAtMillis"]),
-        Index(value = ["conversationId", "state"])
+        Index(value = ["conversationId", "state"]),
+        Index(value = ["state", "nextRetryAtMillis", "priority", "createdAtMillis"])
     ]
 )
 data class AnalysisTaskEntity(
@@ -260,14 +266,16 @@ data class AnalysisTaskEntity(
     val attempts: Int = 0,
     val lastError: String? = null,
     val createdAtMillis: Long,
-    val updatedAtMillis: Long
+    val updatedAtMillis: Long,
+    val nextRetryAtMillis: Long? = null,
+    val mergedIntoMessageId: String? = null
 )
 
 @Entity(
     tableName = "alarm_execution_records",
     indices = [
         Index(value = ["sessionId", "createdAtMillis"]),
-        Index(value = ["planId", "revision"]),
+        Index(value = ["planId", "revision"], unique = true),
         Index(value = ["updatedAtMillis"])
     ]
 )
@@ -290,5 +298,35 @@ data class AlarmExecutionRecordEntity(
     val actualDelayMillis: Long? = null,
     val status: String, // REGISTERED | SYSTEM_TRIGGERED | AUDIO_PLAYED | USER_ACKNOWLEDGED | CANCELLED | EXPIRED | FAILED | IGNORED_STALE
     val terminationReason: String? = null,
+    val updatedAtMillis: Long,
+    val scheduledAtMillis: Long? = null,
+    val audioRequestedAtMillis: Long? = null,
+    val observableAudioStarted: Boolean? = null
+)
+
+@Entity(
+    tableName = "persistent_followups",
+    indices = [
+        Index(value = ["status", "deadlineAtMillis"]),
+        Index(value = ["sourceEventId"]),
+        Index(value = ["conversationId", "status"])
+    ]
+)
+data class PersistentFollowUpEntity(
+    @PrimaryKey val id: String,
+    val sourceEventId: String?,
+    val sourceSessionId: String?,
+    val conversationId: String,
+    val conversationLabel: String,
+    val title: String,
+    val summary: String,
+    val risk: String,
+    val deadlineAtIso: String?,
+    val deadlineAtMillis: Long?,
+    val estimatedMaxMinutes: Int?,
+    val status: String, // ACTIVE | COMPLETED | CANCELLED | EXPIRED
+    val lastEvaluatedSessionId: String?,
+    val lastEvaluationNote: String?,
+    val createdAtMillis: Long,
     val updatedAtMillis: Long
 )

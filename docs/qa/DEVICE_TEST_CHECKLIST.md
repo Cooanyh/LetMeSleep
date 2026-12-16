@@ -2,9 +2,10 @@
 
 - 版本：v0.2.0-mvp
 - 目标测试机：**vivo V2309A (`PD2309`)**，序列号 `10AE461CPJ0062Y`，系统 **Android 17 (API 37)**
-- 本地构建与单测状态：已通过 `assembleDebug`、`testDebugUnitTest`、`lintDebug`
+- 本地构建与单测状态：已通过 `assembleDebug`、`testDebugUnitTest`（25 套件 130 项全通过）、`lintDebug`（0 错误，87 警告），Room v3 非破坏性迁移已就绪
+- 统一状态枚举：`PASS` / `PARTIAL` / `FAIL` / `BLOCKED` / `NOT EXECUTED`
 
-> **诚实原则**：本清单严格区分「已实测通过」「已实测发现受限/阻塞」与「待实测（NOT EXECUTED）」。未经过真机实际触发与核验的项，绝不标注为通过。
+> **诚实原则**：本清单严格区分 `PASS`、`PARTIAL`、`FAIL`、`BLOCKED` 与 `NOT EXECUTED`。未经过真机实际触发与核验的项，绝不标注为 `PASS`。此前发生过的非正式夜间使用观察仅作问题发现来源，不代替正式 8 小时稳定性验收。
 
 ---
 
@@ -47,14 +48,14 @@
 
 | 测试项 | 预期行为 | 当前状态 |
 |---|---|---|
-| 锁屏 & Doze 定时唤醒 | `setAlarmClock` 准时触发 `RingingActivity` | **部分受限**：`AlarmManager` 准时唤醒，但 vivo 锁屏弹窗被 ROM 限制，需授权后台弹出/锁屏显示后复测 |
-| 后续可信消息改期/取消事件 | 新 revision 替换旧 `WakePlan`，旧闹钟不响 | 单元测试通过；真机 **NOT EXECUTED** |
-| 夜间睡眠 & 30 分钟小憩闭环 | 启动自有 `AutomaticZenRule`，结束时自动撤销并生成简报 | 影子模式真机已跑通 `NAP` 完整生命周期；真实勿扰模式 **NOT EXECUTED** |
-| 通知监听权限被撤销/服务断开 | 会话转 `DEGRADED`，自动关闭自有勿扰规则，写入 `CoverageGap` | 代码已接线；真机 **NOT EXECUTED** |
-| 精确闹钟权限运行中被撤销 | Outbox 记录失败并标记会话 `DEGRADED` | 代码已接线；真机 **NOT EXECUTED** |
-| AI 断网 / 超时 / HTTP 429 | 降级至 `LocalFallbackAnalyzer`，不静默丢消息 | 单元测试通过；真机 **NOT EXECUTED** |
-| 手机重启 / 时区变更 / 系统时间变更 | `BootReconcileReceiver` 触发 `reconcileActiveSession` | 代码已接线；真机 **NOT EXECUTED** |
-| vivo OriginOS 后台与锁屏弹窗限制 | 记录渠道 `mBypassDnd=false` 及「锁屏显示/后台弹出界面」依赖 | **已实测记录**（见 1.2） |
+| 锁屏 & Doze 定时唤醒 | `setAlarmClock` 准时触发 `RingingActivity` | **PARTIAL**：`AlarmManager` 准时唤醒且 5m+ 小憩响铃曾通过一次；部分场景与 ROM 锁屏弹窗仍需结合最新构建复测 |
+| 后续可信消息改期/取消事件 | 新 revision 替换旧 `WakePlan`，旧闹钟不响 | **NOT EXECUTED**（单元测试通过；真机未执行） |
+| 夜间睡眠 & 30 分钟小憩闭环 | 启动自有 `AutomaticZenRule`，结束时自动撤销并生成简报 | **PARTIAL**：影子模式及短时小憩跑通；30 分钟小憩及真实勿扰 60 分钟未执行 |
+| 通知监听权限被撤销/服务断开 | 会话转 `DEGRADED`，自动关闭自有勿扰规则，写入 `CoverageGap` | **NOT EXECUTED**（代码与单测已接线；真机未执行） |
+| 精确闹钟权限运行中被撤销 | Outbox 记录失败并标记会话 `DEGRADED` | **NOT EXECUTED**（代码已接线；真机未执行） |
+| AI 断网 / 超时 / HTTP 429 | 降级至 `LocalFallbackAnalyzer`，不静默丢消息 | **NOT EXECUTED**（单元测试通过；真机未执行） |
+| 手机重启 / 时区变更 / 系统时间变更 | `BootReconcileReceiver` 触发 `reconcileActiveSession` | **NOT EXECUTED**（代码已接线；真机未执行） |
+| vivo OriginOS 后台与锁屏弹窗限制 | 记录渠道 `mBypassDnd=false` 及「锁屏显示/后台弹出界面」依赖 | **PARTIAL**（已实测定位阻塞并支持一键跳转配置，持续受 OEM 策略影响） |
 
 ---
 
@@ -72,29 +73,31 @@
 
 ---
 
-## 5. 白天真机待验证清单（20 项，深夜禁止执行，全部 NOT EXECUTED）
+## 5. 白天真机待验证清单（统一使用 PASS / PARTIAL / FAIL / BLOCKED / NOT EXECUTED）
 
-> **说明**：受深夜静音限制，以下 20 项必须依赖真实响铃、锁屏、Doze、重启或勿扰的测试统一安排至白天执行。
+> **说明**：受无声开发限制，本轮所有真机有声/勿扰/重启/迁移验证均安排至下一轮白天可执行真机验收时完成。
 
 | # | 测试场景 | 前置条件 | 操作步骤 | 预期结果 | 实际结果 | 日志证据 | 状态 |
 |---|---|---|---|---|---|---|---|
-| 1 | 普通状态 60 秒熄屏测试 | 权限与核验就绪，关闭勿扰 | 设置 60s 后闹钟并立即熄屏 | 准时亮屏响铃，音频 `USAGE_ALARM` 正常播放 | 真实勿扰/锁屏小憩响铃正常（延迟 67ms，`NON_INTERACTIVE` 触发，`AUDIO_PLAYED -> USER_ACKNOWLEDGED`） | `alarm_execution_records`: `ccae75a7\|USER_ACKNOWLEDGED\|67ms` | **PASS** |
-| 2 | 普通状态 5 分钟熄屏测试 | 允许后台耗电，关闭勿扰 | 设置 5 分钟闹钟并熄屏进入轻度 Doze | 5 分钟后准时唤醒并响铃 | 5 分钟以上熄屏测试通过，超出 30s 预启动窗口后仍准时触发响铃，服务与勿扰清理完整 | `rest_sessions` `b7cbdbcd\|NAP\|REAL\|COMPLETED\|HEALTHY` + 用户白天实测通过 | **PASS** |
-| 3 | 30 分钟小憩 | 开启真实值守，小憩 30 分钟 | 开始小憩并熄屏等待结束 | 30 分钟准时触发结束响铃并生成简报 | NOT EXECUTED | 待白天真机采集 | NOT EXECUTED |
-| 4 | 真实勿扰下 60 分钟值守 | 渠道 `mBypassDnd=true` 且已核验 | 开启 60 分钟真实勿扰值守并发送高危消息 | 自有勿扰生效，紧急消息在安全时间响铃穿透勿扰 | NOT EXECUTED | 待白天真机采集 | NOT EXECUTED |
-| 5 | 微信私聊 | NLS 已连接，微信通知开启 | 由好友发送私聊通知 | 准确识别 `WECHAT/PRIVATE`，解密与策略命中正确 | 已捕获 `WECHAT\|PRIVATE` 7 个会话（`com.tencent.mm` 累计 121 条），常规提醒判定 `IGNORE_TO_SUMMARY\|VALID` 不早叫 | `notification_records` + `conversations` + `decision_logs` 聚合核验 | **PASS** |
-| 6 | 微信群聊 | NLS 已连接，微信群通知开启 | 在微信群发送带发信人消息 | 准确识别 `WECHAT/GROUP` 与发信人别名 | 已捕获 `WECHAT\|GROUP` 9 个会话，常规群提醒未误唤醒 | `conversations` + `decision_logs` 聚合核验 | **PASS** |
-| 7 | QQ 私聊 | NLS 已连接，QQ 通知与锁屏开启 | 由好友发送 QQ 私聊通知 | 准确识别 `QQ/PRIVATE`，状态中心 QQ 计数增加 | 已捕获 `QQ\|PRIVATE` 2 个会话（`com.tencent.mobileqq` 累计 23 条） | `notification_records` + `conversations` 聚合核验 | **PASS** |
-| 8 | QQ 群聊 | NLS 已连接，QQ 群通知开启 | 在 QQ 群发送消息 | 准确识别 `QQ/GROUP` 与发信人别名 | 已捕获 `QQ\|GROUP` 17 个会话，常规群提醒未误唤醒 | `conversations` + `decision_logs` 聚合核验 | **PASS** |
-| 9 | 不同群内发信人独立规则 | 同一发信人在群 A 设为 `ALWAYS_WAKE`，群 B 设为 `NEVER_WAKE` | 分别在群 A、群 B 触发发言 | 群 A 立即唤醒，群 B 仅入摘要，互不串群 | NOT EXECUTED | 待白天真机采集 | NOT EXECUTED |
-| 10 | 同一群内多个事项并存 | 同一群聊存在活跃休息会话 | 先后发送事项 A/B/C 三条独立通知 | 各自生成独立 `eventId` 与闹钟计划，互不覆盖 | NOT EXECUTED | 待白天真机采集 | NOT EXECUTED |
-| 11 | 消息改期后旧闹钟不响 | 已为事项 A 调度 07:00 闹钟 | 发送改期至 08:00 的新消息 | 旧 07:00 闹钟取消，07:00 不响，仅 08:00 响 | NOT EXECUTED | 待白天真机采集 | NOT EXECUTED |
-| 12 | 任务取消后闹钟不响 | 已为事项 A 调度唤醒闹钟 | 发送明确取消通知 | 计划标记 `CANCELLED`，原定时间不响铃 | NOT EXECUTED | 待白天真机采集 | NOT EXECUTED |
-| 13 | AI 断网、超时、错误返回 | 开启飞行模式或填错误地址 | 发送待分析消息 | 按指数退避重试后降级本地兜底，状态中心记录降级数 | NOT EXECUTED | 待白天真机采集 | NOT EXECUTED |
-| 14 | 进程被系统回收后的恢复 | 存在活跃会话与待处理任务 | 通过系统/ADB 杀进程后等待通知唤醒或重开 | `recoverPendingTasks` 与 `reconcile` 恢复有效任务与计划 | NOT EXECUTED | 待白天真机采集 | NOT EXECUTED |
-| 15 | 手机重启后有效计划恢复 | 存在活跃真实值守会话与闹钟 | 重启手机并观察日志 | `BOOT_COMPLETED` 恢复自有勿扰与有效 `WakePlan` | NOT EXECUTED | 待白天真机采集 | NOT EXECUTED |
-| 16 | 应用更新后自动恢复 | 存在活跃会话与 NLS 授权 | `adb install -r` 覆盖安装新版 APK | `MY_PACKAGE_REPLACED` 重连 NLS 并对账计划；Room v1→v2 非破坏性迁移保留旧数据 | 覆盖安装成功（SHA-256 一致），`PRAGMA user_version=2`，`analysis_tasks`/`alarm_execution_records` 已建，`rest_sessions=10`、`notification_records=144`、`events=33` 完整保留，NLS `user 0` 实时在线，渠道 `mImportance=4, mBypassDnd=true` | `dumpsys notification` + `run-as sqlite3` + `sha256sum` 已核验 | **PASS**（更新与迁移通过；活跃计划重排待配合有计划会话复测） |
-| 17 | 通知监听中断后退出自有勿扰 | 真实值守中 | 在系统设置关闭通知访问权限 | 会话立刻转 `DEGRADED`，退出自有勿扰，记录缺口 | NOT EXECUTED | 待白天真机采集 | NOT EXECUTED |
-| 18 | 低电量和系统省电模式 | 手机开启省电模式 | 运行 30 分钟值守并触发闹钟 | 观察 `setAlarmClock` 准时性与 OEM 限制表现 | NOT EXECUTED | 待白天真机采集 | NOT EXECUTED |
-| 19 | 整夜 8 小时真实稳定性测试 | 权限全就绪且人工核验通过 | 夜间 8 小时完整值守至晨间 | 闹钟准时、无内存泄漏、无丢监听、晨间简报完整 | NOT EXECUTED | 待白天真机采集 | NOT EXECUTED |
-| 20 | 响铃结束不重弹 + 手动结束无残留 + 分析中清数据 | 触发响铃与 AI 分析中场景 | 滑动停止响铃；手动结束休息；AI 等待时清空数据 | 停止后不重弹；结束无残留计划；清数据不生成幽灵事件 | NOT EXECUTED | 待白天真机采集 | NOT EXECUTED |
+| 1 | 普通状态 60 秒熄屏测试 | 权限与核验就绪，关闭勿扰 | 设置 60s 后闹钟并立即熄屏 | 准时亮屏响铃，音频 `USAGE_ALARM` 正常播放 | 曾记录一次真实勿扰下锁屏小憩响铃正常（延迟 67ms，`NON_INTERACTIVE`），但关闭勿扰下的独立 60s 探针未单独留存证据，需用最新版复测 | `alarm_execution_records`: `ccae75a7\|USER_ACKNOWLEDGED\|67ms` | PARTIAL |
+| 2 | 普通状态 5 分钟熄屏测试 | 允许后台耗电，关闭勿扰 | 设置 5 分钟闹钟并熄屏进入轻度 Doze | 5 分钟后准时唤醒并响铃 | 历史 v2 版 5 分钟以上熄屏小憩触发响铃且无残留服务；最新版需复测确认 | `rest_sessions` `b7cbdbcd\|NAP\|REAL\|COMPLETED\|HEALTHY` | PARTIAL |
+| 3 | 30 分钟小憩 | 开启真实值守，小憩 30 分钟 | 开始小憩并熄屏等待结束 | 30 分钟准时触发结束响铃并生成简报 | 未执行 | 待白天真机采集 | NOT EXECUTED |
+| 4 | 真实勿扰下 60 分钟值守 | 渠道 `mBypassDnd=true` 且已核验 | 开启 60 分钟真实勿扰值守并发送高危消息 | 自有勿扰生效，紧急消息在安全时间响铃穿透勿扰 | 未执行 | 待白天真机采集 | NOT EXECUTED |
+| 5 | 微信私聊 | NLS 已连接，微信通知开启 | 由好友发送私聊通知 | 准确识别 `WECHAT/PRIVATE`，解密与策略命中正确 | 历史已捕获 `WECHAT\|PRIVATE` 7 个会话（`com.tencent.mm` 121 条），常规提醒 `IGNORE_TO_SUMMARY\|VALID` | `notification_records` + `conversations` + `decision_logs` | PASS |
+| 6 | 微信群聊 | NLS 已连接，微信群通知开启 | 在微信群发送带发信人消息 | 准确识别 `WECHAT/GROUP` 与发信人别名 | 历史已捕获 `WECHAT\|GROUP` 9 个会话，常规群提醒未误唤醒 | `conversations` + `decision_logs` | PASS |
+| 7 | QQ 私聊 | NLS 已连接，QQ 通知与锁屏开启 | 由好友发送 QQ 私聊通知 | 准确识别 `QQ/PRIVATE`，状态中心 QQ 计数增加 | 历史已捕获 `QQ\|PRIVATE` 2 个会话（`com.tencent.mobileqq` 23 条） | `notification_records` + `conversations` | PASS |
+| 8 | QQ 群聊 | NLS 已连接，QQ 群通知开启 | 在 QQ 群发送消息 | 准确识别 `QQ/GROUP` 与发信人别名 | 历史已捕获 `QQ\|GROUP` 17 个会话，常规群提醒未误唤醒 | `conversations` + `decision_logs` | PASS |
+| 9 | 不同群内发信人独立规则 | 同一发信人在群 A 设为 `ALWAYS_WAKE`，群 B 设为 `NEVER_WAKE` | 分别在群 A、群 B 触发发言 | 群 A 立即唤醒，群 B 仅入摘要，互不串群 | 未执行 | 待白天真机采集 | NOT EXECUTED |
+| 10 | 同一群内多个事项并存 | 同一群聊存在活跃休息会话 | 先后发送事项 A/B/C 三条独立通知 | 各自生成独立 `eventId` 与闹钟计划，互不覆盖 | 未执行 | 待白天真机采集 | NOT EXECUTED |
+| 11 | 消息改期后旧闹钟不响 | 已为事项 A 调度 07:00 闹钟 | 发送改期至 08:00 的新消息 | 旧 07:00 闹钟取消，07:00 不响，仅 08:00 响 | 未执行 | 待白天真机采集 | NOT EXECUTED |
+| 12 | 任务取消后闹钟不响 | 已为事项 A 调度唤醒闹钟 | 发送明确取消通知 | 计划标记 `CANCELLED`，原定时间不响铃 | 未执行 | 待白天真机采集 | NOT EXECUTED |
+| 13 | AI 断网、超时、错误返回 | 开启飞行模式或填错误地址 | 发送待分析消息 | 按指数退避重试后降级本地兜底，状态中心记录降级数 | 未执行 | 待白天真机采集 | NOT EXECUTED |
+| 14 | 进程被系统回收后的恢复 | 存在活跃会话与待处理任务 | 通过系统/ADB 杀进程后等待通知唤醒或重开 | `recoverPendingTasks` 与 `reconcile` 恢复有效任务与计划 | 未执行 | 待白天真机采集 | NOT EXECUTED |
+| 15 | 手机重启后有效计划恢复 | 存在活跃真实值守会话与闹钟 | 重启手机并观察日志 | `BOOT_COMPLETED` 恢复自有勿扰与有效 `WakePlan` | 未执行 | 待白天真机采集 | NOT EXECUTED |
+| 16a | 应用更新后监听恢复与数据库迁移 | 存在已授权 NLS 与旧版本数据库 | `adb install -r` 覆盖安装新版 APK | `MY_PACKAGE_REPLACED` 重连 NLS；Room v1→v2→v3 非破坏性迁移保留旧数据 | v1→v2 迁移与 NLS `user 0` 在线曾验证通过；**v2→v3 迁移待安装最新版复测** | `dumpsys notification` + `run-as sqlite3` (v2) | PARTIAL |
+| 16b | 应用更新后活动会话闹钟重排恢复 | 存在活跃会话与待执行 `WakePlan` | 覆盖安装新版 APK 后检查闹钟与执行记录 | `reconcileActiveSession` 重新注册未过期计划且不重复响铃 | 未执行（独立于监听恢复单独验收） | 待白天真机采集 | NOT EXECUTED |
+| 17 | 通知监听中断后退出自有勿扰 | 真实值守中 | 在系统设置关闭通知访问权限 | 会话立刻转 `DEGRADED`，退出自有勿扰，记录缺口 | 未执行 | 待白天真机采集 | NOT EXECUTED |
+| 18 | 低电量和系统省电模式 | 手机开启省电模式 | 运行 30 分钟值守并触发闹钟 | 观察 `setAlarmClock` 准时性与 OEM 限制表现 | 未执行 | 待白天真机采集 | NOT EXECUTED |
+| 19 | 正式整夜 8 小时真实稳定性测试 | 权限全就绪且人工核验通过 | 夜间 8 小时完整值守至晨间 | 闹钟准时、无内存泄漏、无丢监听、晨间简报完整 | 未执行（注：此前曾有一次非正式 8h 使用暴露 2 例误唤醒，不能替代正式 8h 验收） | 待白天/整夜正式采集 | NOT EXECUTED |
+| 20 | 响铃结束不重弹 + 手动结束无残留 + 分析中清数据 | 触发响铃与 AI 分析中场景 | 滑动停止响铃；手动结束休息；AI 等待时清空数据 | 停止后不重弹；结束无残留计划；清数据不生成幽灵事件 | 未执行 | 待白天真机采集 | NOT EXECUTED |
+| 21 | 睡前检查、跨天持续关注与历史回放 | 已有采集消息与已结束会话 | 首页运行「睡前检查」，加入持续关注并开启休息；设置页回放历史会话 | 检查未确认前不生成闹钟；加入后不重复调度；回放不触发真响铃 | 未执行 | 待白天真机采集 | NOT EXECUTED |

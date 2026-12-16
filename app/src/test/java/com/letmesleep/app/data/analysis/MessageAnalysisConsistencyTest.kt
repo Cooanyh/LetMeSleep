@@ -70,6 +70,11 @@ class MessageAnalysisConsistencyTest {
         override suspend fun getRecentMessagesForConversation(conversationId: String) = messages.values.filter { it.conversationId == conversationId }
         override suspend fun getRecentMessagesForConversationSince(conversationId: String, sinceMillis: Long) =
             messages.values.filter { it.conversationId == conversationId && it.receivedAtMillis >= sinceMillis }
+        override suspend fun getMessagesForConversationSince(conversationId: String, sinceMillis: Long, limit: Int) =
+            messages.values.filter { it.conversationId == conversationId && it.receivedAtMillis >= sinceMillis }.take(limit)
+        override suspend fun getMessagesByIds(ids: List<String>) = ids.mapNotNull { messages[it] }
+        override suspend fun getMessagesSince(sinceMillis: Long, limit: Int) =
+            messages.values.filter { it.receivedAtMillis >= sinceMillis }.take(limit)
         override suspend fun countMessagesSince(sinceMillis: Long) = messages.size
         override suspend fun deleteMessagesOlderThan(cutoffMillis: Long) = Unit
         override suspend fun deleteRecordsOlderThan(cutoffMillis: Long) = Unit
@@ -88,6 +93,8 @@ class MessageAnalysisConsistencyTest {
         override fun observeRecentSessions(limit: Int): Flow<List<RestSessionEntity>> = flowOf(listOfNotNull(session))
         override suspend fun getById(id: String): RestSessionEntity? = session?.takeIf { it.id == id }
         override suspend fun getSessionsSince(sinceMillis: Long): List<RestSessionEntity> = listOfNotNull(session)
+        override suspend fun getLastEndedSession(): RestSessionEntity? = null
+        override suspend fun getRecentEndedSessions(limit: Int): List<RestSessionEntity> = emptyList()
         override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
         override suspend fun deleteAll() { session = null }
         override suspend fun recordAiCallOutcome(sessionId: String, requests: Int, successes: Int, failures: Int, timeouts: Int, retries: Int, fallbacks: Int, promptTokens: Int?, completionTokens: Int?, totalTokens: Int?) = Unit
@@ -118,9 +125,12 @@ class MessageAnalysisConsistencyTest {
         override suspend fun getEventById(id: String) = events[id]
         override suspend fun getEvidenceMessagesForEvent(eventId: String) = emptyList<MessageEntity>()
         override fun observeEventsForSession(sessionId: String): Flow<List<EventEntity>> = flowOf(events.values.toList())
+        override suspend fun getEventsForSessionSync(sessionId: String): List<EventEntity> = events.values.filter { it.sessionId == sessionId }
+        override suspend fun getEventsSince(sinceMillis: Long, limit: Int): List<EventEntity> = events.values.filter { it.updatedAtMillis >= sinceMillis }.take(limit)
         override fun observeRecentEvents(): Flow<List<EventEntity>> = flowOf(events.values.toList())
         override fun observeRecentDecisions(): Flow<List<DecisionLogEntity>> = flowOf(logs)
         override fun observeDecisionsForSession(sessionId: String): Flow<List<DecisionLogEntity>> = flowOf(logs)
+        override suspend fun getDecisionsForSessionSync(sessionId: String): List<DecisionLogEntity> = logs.filter { it.sessionId == sessionId }
         override suspend fun getDecisionsSince(sinceMillis: Long) = logs
         override suspend fun deleteDecisionsOlderThan(cutoffMillis: Long) = Unit
         override suspend fun deleteEventsOlderThan(cutoffMillis: Long) = Unit

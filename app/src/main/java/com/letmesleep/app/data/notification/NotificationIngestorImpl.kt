@@ -44,7 +44,8 @@ class NotificationIngestorImpl(
     private val cipher: TextCipher,
     private val parserRegistry: NotificationParserRegistry = NotificationParserRegistry(),
     private val analysisTaskDao: AnalysisTaskDao? = null,
-    private val onMessagePersisted: (suspend (messageId: String) -> Unit)? = null
+    private val onMessagePersisted: (suspend (messageId: String) -> Unit)? = null,
+    private val onClearPendingTasks: (suspend () -> Unit)? = null
 ) : NotificationIngestor {
     private val decryptCache = object : LinkedHashMap<String, String>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 256
@@ -238,6 +239,7 @@ class NotificationIngestorImpl(
 
     override suspend fun clearAllCapturedData() {
         synchronized(decryptCache) { decryptCache.clear() }
+        onClearPendingTasks?.invoke()
         notificationDao.clearAllNotificationData()
         analysisTaskDao?.deleteAll()
         coverageGapDao.deleteAll()

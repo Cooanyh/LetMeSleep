@@ -183,14 +183,20 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
             )
         }
         if (fgsResult.isFailure) {
-            val playRes = runCatching { app.container.alarmSoundPlayer.startAlarmSound() }
+            val token = AlarmRingingService.buildToken(plan.id, plan.revision, false)
+            val playRes = AlarmPlaybackCoordinator.startPlayback(
+                player = app.container.alarmSoundPlayer,
+                isStopped = { AlarmRingingService.lastStoppedToken == token }
+            )
             if (playRes.isSuccess) {
                 tracker.recordAudioStarted(plan.id, plan.revision, System.currentTimeMillis())
             } else {
                 tracker.recordAudioFailed(
                     plan.id,
                     plan.revision,
-                    playRes.exceptionOrNull()?.javaClass?.simpleName ?: "audio_fallback_failed",
+                    playRes.exceptionOrNull()?.message
+                        ?: playRes.exceptionOrNull()?.javaClass?.simpleName
+                        ?: "audio_fallback_failed",
                     System.currentTimeMillis()
                 )
             }
