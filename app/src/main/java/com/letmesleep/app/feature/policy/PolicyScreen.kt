@@ -8,30 +8,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,30 +47,36 @@ import com.letmesleep.app.domain.policy.PolicyScopeType
 import com.letmesleep.app.domain.policy.PolicyStrategy
 import com.letmesleep.app.domain.policy.RestMode
 import com.letmesleep.app.domain.policy.SourcePolicyRule
-import com.letmesleep.app.ui.components.CompactStatusBadge
+import com.letmesleep.app.ui.components.IosActionRow
+import com.letmesleep.app.ui.components.IosFilterPill
 import com.letmesleep.app.ui.components.IosGroupedSection
 import com.letmesleep.app.ui.components.IosInsetDivider
 import com.letmesleep.app.ui.components.IosSegmentedControl
 import com.letmesleep.app.ui.components.IosSettingsRow
-import com.letmesleep.app.ui.components.NocturneGlassCard
-import com.letmesleep.app.ui.components.NocturneStaggerItem
+import com.letmesleep.app.ui.components.IosSheetHeader
+import com.letmesleep.app.ui.components.IosSwitch
 import com.letmesleep.app.ui.components.UiFormatters
-import com.letmesleep.app.ui.theme.IosPalette
+import com.letmesleep.app.ui.theme.IosTheme
 import kotlinx.coroutines.launch
 import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PolicyScreen(
+fun PolicyRulesContent(
     container: AppContainer,
+    createRuleTrigger: Int,
+    onConsumeCreateRuleTrigger: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val colors = IosTheme.colors
     val scope = rememberCoroutineScope()
     val policies by remember(container) { container.database.sourcePolicyDao().observeAll() }.collectAsState(initial = emptyList())
     val conversations by remember(container) { container.database.notificationDao().observeConversations() }.collectAsState(initial = emptyList())
     val senderAliases by remember(container) { container.database.notificationDao().observeSenderAliases() }.collectAsState(initial = emptyList())
 
     var previewMode by remember { mutableStateOf(RestMode.NIGHT) }
+    var previewConvId by remember { mutableStateOf<String?>(null) }
+    var previewSenderId by remember { mutableStateOf<String?>(null) }
     var showCreateSheet by remember { mutableStateOf(false) }
 
     var editingRuleId by remember { mutableStateOf<String?>(null) }
@@ -118,6 +119,13 @@ fun PolicyScreen(
         showCreateSheet = true
     }
 
+    LaunchedEffect(createRuleTrigger) {
+        if (createRuleTrigger > 0) {
+            openNewRuleSheet()
+            onConsumeCreateRuleTrigger()
+        }
+    }
+
     val saveRuleAction = {
         scope.launch {
             container.database.sourcePolicyDao().upsert(
@@ -139,20 +147,24 @@ fun PolicyScreen(
     if (showNeverWakeWarning) {
         AlertDialog(
             onDismissRequest = { showNeverWakeWarning = false },
-            containerColor = IosPalette.DeepNightSurface,
-            title = { Text("确认设置硬静默（NEVER_WAKE）？") },
-            text = { Text("硬静默会静默匹配来源的所有消息，仅记入休息摘要，存在漏报紧急事项的风险。身份未知的发信人不会被允许命中个人级硬静默。") },
+            containerColor = colors.elevatedBackground,
+            title = { Text("确认设为硬静默？", color = colors.labelPrimary) },
+            text = {
+                Text(
+                    "硬静默会静默匹配来源的所有消息，仅记入摘要，存在漏报紧急事项风险；未知身份发信人不会命中个人级硬静默。",
+                    color = colors.labelSecondary
+                )
+            },
             confirmButton = {
-                Button(
+                TextButton(
                     onClick = {
                         showNeverWakeWarning = false
                         saveRuleAction()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = IosPalette.Red)
-                ) { Text("确认保存") }
+                    }
+                ) { Text("确认保存", color = colors.red) }
             },
             dismissButton = {
-                TextButton(onClick = { showNeverWakeWarning = false }) { Text("取消") }
+                TextButton(onClick = { showNeverWakeWarning = false }) { Text("取消", color = colors.accentBlue) }
             }
         )
     }
@@ -161,19 +173,39 @@ fun PolicyScreen(
         ModalBottomSheet(
             onDismissRequest = { showCreateSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = IosPalette.DeepNightSurface
+            containerColor = colors.elevatedBackground
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = if (editingRuleId == null) "新建来源规则" else "编辑来源规则",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = IosPalette.LabelPrimary
+                val selectedSender = if (selectedScopeType == PolicyScopeType.CONVERSATION_SENDER) {
+                    val sid = selectedScopeId.substringAfter(':', "")
+                    senderAliases.firstOrNull { it.id == sid }
+                } else null
+                val senderPersonalVerified = selectedSender != null &&
+                    selectedSender.userConfirmed &&
+                    selectedSender.identityConfidence == IdentityConfidence.CONFIRMED.name
+                val blockedUnconfirmedNeverWake = selectedScopeType == PolicyScopeType.CONVERSATION_SENDER &&
+                    selectedStrategy == PolicyStrategy.NEVER_WAKE &&
+                    !senderPersonalVerified
+
+                IosSheetHeader(
+                    title = if (editingRuleId == null) "新建规则" else "编辑规则",
+                    onCancel = { showCreateSheet = false },
+                    confirmText = "保存",
+                    confirmEnabled = selectedScopeId.isNotBlank() && !blockedUnconfirmedNeverWake,
+                    onConfirm = {
+                        if (selectedStrategy == PolicyStrategy.NEVER_WAKE) {
+                            showNeverWakeWarning = true
+                        } else {
+                            saveRuleAction()
+                        }
+                    }
                 )
 
                 IosSegmentedControl(
@@ -217,16 +249,16 @@ fun PolicyScreen(
                     )
                 } else if (selectedScopeType == PolicyScopeType.CONVERSATION) {
                     if (conversations.isEmpty()) {
-                        Text("暂无已捕获会话，请先采集微信/QQ通知", style = MaterialTheme.typography.bodySmall, color = IosPalette.Amber)
+                        Text("暂无已捕获会话，请先采集微信/QQ通知", style = MaterialTheme.typography.bodySmall, color = colors.orange)
                     } else {
                         IosGroupedSection {
                             conversations.forEachIndexed { idx, conv ->
                                 if (idx > 0) IosInsetDivider(startPaddingDp = 16)
                                 val appName = runCatching { SourceApp.valueOf(conv.app).displayName }.getOrDefault(conv.app)
                                 IosSettingsRow(
-                                    title = "$appName: ${conv.displayName}",
+                                    title = "$appName · ${conv.displayName}",
                                     valueText = if (selectedScopeId == conv.id) "已选" else null,
-                                    valueColor = IosPalette.AccentBlue,
+                                    valueColor = colors.accentBlue,
                                     onClick = { selectedScopeId = conv.id }
                                 )
                             }
@@ -234,7 +266,7 @@ fun PolicyScreen(
                     }
                 } else if (selectedScopeType == PolicyScopeType.CONVERSATION_SENDER) {
                     if (senderAliases.isEmpty()) {
-                        Text("暂无已捕获发信人，请先采集微信/QQ通知", style = MaterialTheme.typography.bodySmall, color = IosPalette.Amber)
+                        Text("暂无已捕获发信人，请先采集微信/QQ通知", style = MaterialTheme.typography.bodySmall, color = colors.orange)
                     } else {
                         val convMap = remember(conversations) { conversations.associateBy { it.id } }
                         IosGroupedSection {
@@ -244,18 +276,18 @@ fun PolicyScreen(
                                 val convName = convMap[sender.conversationId]?.displayName ?: "会话"
                                 IosSettingsRow(
                                     title = "${sender.displayName} · $convName",
-                                    subtitle = if (sender.userConfirmed) "已确认身份" else "未确认身份（仅可设非静默规则）",
+                                    subtitle = if (sender.userConfirmed) "已确认身份" else "未确认身份",
                                     trailing = {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             if (!sender.userConfirmed) {
                                                 TextButton(onClick = {
                                                     scope.launch { container.database.notificationDao().confirmSenderAlias(sender.id) }
                                                 }) {
-                                                    Text("确认身份", color = IosPalette.Green)
+                                                    Text("确认身份", color = colors.green)
                                                 }
                                             }
                                             if (selectedScopeId == scopeKey) {
-                                                Text("已选", color = IosPalette.AccentBlue, style = MaterialTheme.typography.labelMedium)
+                                                Text("已选", color = colors.accentBlue, style = MaterialTheme.typography.labelMedium)
                                             }
                                         }
                                     },
@@ -272,135 +304,66 @@ fun PolicyScreen(
                     onSelect = { selectedMode = PolicyModeScope.entries[it] }
                 )
 
-                IosGroupedSection(header = "选择策略") {
+                IosGroupedSection(header = "唤醒策略") {
                     PolicyStrategy.entries.forEachIndexed { idx, st ->
                         if (idx > 0) IosInsetDivider(startPaddingDp = 16)
+                        val isUnconfirmedPersonalSilence = selectedScopeType == PolicyScopeType.CONVERSATION_SENDER &&
+                            st == PolicyStrategy.NEVER_WAKE &&
+                            !senderPersonalVerified
                         IosSettingsRow(
                             title = UiFormatters.formatPolicyStrategy(st.name),
-                            valueText = if (selectedStrategy == st) "已选" else null,
-                            valueColor = IosPalette.AccentBlue,
-                            onClick = { selectedStrategy = st }
+                            subtitle = if (isUnconfirmedPersonalSilence) {
+                                "发信人身份未由用户确认，需先点击上方「确认身份」后才可设为硬静默"
+                            } else {
+                                null
+                            },
+                            valueText = when {
+                                isUnconfirmedPersonalSilence -> "需确认身份"
+                                selectedStrategy == st -> "✓"
+                                else -> null
+                            },
+                            valueColor = if (isUnconfirmedPersonalSilence) colors.orange else colors.accentBlue,
+                            onClick = {
+                                if (!isUnconfirmedPersonalSilence) {
+                                    selectedStrategy = st
+                                }
+                            }
                         )
                     }
                 }
 
-                Button(
-                    enabled = selectedScopeId.isNotBlank(),
-                    onClick = {
-                        if (selectedStrategy == PolicyStrategy.NEVER_WAKE) {
-                            showNeverWakeWarning = true
-                        } else {
-                            saveRuleAction()
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                ) {
-                    Text("保存规则")
+                if (editingRuleId != null) {
+                    val delId = editingRuleId!!
+                    IosGroupedSection {
+                        IosActionRow(
+                            text = "删除此规则",
+                            textColor = colors.red,
+                            onClick = {
+                                scope.launch {
+                                    container.database.sourcePolicyDao().deleteById(delId)
+                                    showCreateSheet = false
+                                    editingRuleId = null
+                                }
+                            }
+                        )
+                    }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
     }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("规则", style = MaterialTheme.typography.headlineMedium, color = IosPalette.LabelPrimary)
-                    Text("按来源层级覆盖与继承命中策略", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
-                }
-                CompactStatusBadge(
-                    text = "新建规则",
-                    icon = Icons.Default.Add,
-                    color = IosPalette.AccentBlue,
-                    onClick = { openNewRuleSheet() }
-                )
-            }
-        }
-
-        item {
-            NocturneStaggerItem(index = 0) {
-                NocturneGlassCard(cornerRadiusDp = 16) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text("优先级覆盖顺序", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
-                        Text(
-                            text = "群内发信人  >  指定会话  >  应用  >  全局默认",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = IosPalette.IceBlue
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            IosSegmentedControl(
-                options = listOf("夜间模式命中预览", "小憩模式命中预览"),
-                selectedIndex = if (previewMode == RestMode.NIGHT) 0 else 1,
-                onSelect = { previewMode = if (it == 0) RestMode.NIGHT else RestMode.NAP }
-            )
-        }
-
-        item {
-            val previewTargets = if (conversations.isEmpty()) {
-                listOf(
-                    "微信示例会话" to MessageSource(SourceApp.WECHAT, "sample_wc", null, IdentityConfidence.UNKNOWN, false),
-                    "QQ示例会话" to MessageSource(SourceApp.QQ, "sample_qq", null, IdentityConfidence.UNKNOWN, false)
-                )
-            } else {
-                conversations.take(4).map { conv ->
-                    val appName = runCatching { SourceApp.valueOf(conv.app).displayName }.getOrDefault(conv.app)
-                    "$appName · ${conv.displayName}" to MessageSource(
-                        app = runCatching { SourceApp.valueOf(conv.app) }.getOrDefault(SourceApp.OTHER),
-                        conversationId = conv.id,
-                        senderId = null,
-                        senderConfidence = IdentityConfidence.UNKNOWN,
-                        senderUserConfirmed = false
-                    )
-                }
-            }
-
-            IosGroupedSection(header = "继承命中结果") {
-                previewTargets.forEachIndexed { idx, (label, source) ->
-                    if (idx > 0) IosInsetDivider()
-                    val resolved = container.policyResolver.resolve(source, previewMode, domainRules)
-                    IosSettingsRow(
-                        icon = Icons.Default.AccountTree,
-                        iconTint = IosPalette.AccentBlue,
-                        title = label,
-                        subtitle = resolved.trace.lastOrNull().orEmpty(),
-                        valueText = UiFormatters.formatPolicyStrategyShort(resolved.strategy.name),
-                        valueColor = strategyColor(resolved.strategy.name)
-                    )
-                }
-            }
-        }
-
-        item {
-            IosGroupedSection(
-                header = "已保存规则 (${policies.size})",
-                footer = if (policies.isNotEmpty()) "点击规则可编辑策略，或使用开关临时停用" else null
-            ) {
+            IosGroupedSection(header = "已保存规则 (${policies.size})") {
                 if (policies.isEmpty()) {
                     IosSettingsRow(
                         title = "暂无自定义规则",
-                        subtitle = "点击右上角「新建规则」添加应用或会话级规则"
+                        subtitle = "点击右上角 + 或在消息卡片点「规则」添加"
                     )
                 } else {
                     val convMap = remember(conversations) { conversations.associateBy { it.id } }
@@ -408,7 +371,7 @@ fun PolicyScreen(
                     policies.forEachIndexed { idx, rule ->
                         if (idx > 0) IosInsetDivider()
                         val readableTitle = when (rule.scopeType) {
-                            PolicyScopeType.GLOBAL.name -> "全局默认规则"
+                            PolicyScopeType.GLOBAL.name -> "全局默认"
                             PolicyScopeType.APP.name -> {
                                 val appLabel = runCatching { SourceApp.valueOf(rule.scopeId).displayName }.getOrDefault(rule.scopeId)
                                 "应用 · $appLabel"
@@ -429,35 +392,122 @@ fun PolicyScreen(
                         val modeName = UiFormatters.formatPolicyMode(rule.mode)
                         IosSettingsRow(
                             icon = Icons.Default.Shield,
-                            iconTint = if (rule.enabled) strategyColor(rule.strategy) else IosPalette.LabelTertiary,
+                            iconTint = if (rule.enabled) strategyColor(rule.strategy) else colors.labelTertiary,
                             title = readableTitle,
                             subtitle = "$modeName · $strategyName",
                             onClick = { openEditRuleSheet(rule) },
                             trailing = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Switch(
-                                        checked = rule.enabled,
-                                        onCheckedChange = { checked ->
-                                            scope.launch {
-                                                container.database.sourcePolicyDao().setEnabled(
-                                                    id = rule.id,
-                                                    enabled = checked,
-                                                    updatedAtMillis = System.currentTimeMillis()
-                                                )
-                                            }
-                                        },
-                                        colors = SwitchDefaults.colors(
-                                            checkedThumbColor = Color.White,
-                                            checkedTrackColor = IosPalette.Green
-                                        )
-                                    )
-                                    IconButton(onClick = {
-                                        scope.launch { container.database.sourcePolicyDao().deleteById(rule.id) }
-                                    }) {
-                                        Icon(Icons.Default.DeleteOutline, contentDescription = "删除", tint = IosPalette.Red)
+                                IosSwitch(
+                                    checked = rule.enabled,
+                                    onCheckedChange = { checked ->
+                                        scope.launch {
+                                            container.database.sourcePolicyDao().setEnabled(
+                                                id = rule.id,
+                                                enabled = checked,
+                                                updatedAtMillis = System.currentTimeMillis()
+                                            )
+                                        }
                                     }
-                                }
+                                )
                             }
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                IosSegmentedControl(
+                    options = listOf("夜间命中预览", "小憩命中预览"),
+                    selectedIndex = if (previewMode == RestMode.NIGHT) 0 else 1,
+                    onSelect = { previewMode = if (it == 0) RestMode.NIGHT else RestMode.NAP }
+                )
+
+                val selectedPreviewConv = conversations.firstOrNull { it.id == previewConvId } ?: conversations.firstOrNull()
+                val convSenders = remember(selectedPreviewConv?.id, senderAliases) {
+                    if (selectedPreviewConv == null) emptyList()
+                    else senderAliases.filter { it.conversationId == selectedPreviewConv.id }
+                }
+                val selectedPreviewSender = convSenders.firstOrNull { it.id == previewSenderId }
+
+                if (conversations.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(conversations, key = { it.id }) { conv ->
+                            val appName = runCatching { SourceApp.valueOf(conv.app).displayName }.getOrDefault(conv.app)
+                            IosFilterPill(
+                                label = "$appName · ${conv.displayName}",
+                                selected = selectedPreviewConv?.id == conv.id,
+                                onClick = {
+                                    previewConvId = conv.id
+                                    previewSenderId = null
+                                }
+                            )
+                        }
+                    }
+                }
+                if (convSenders.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            IosFilterPill(
+                                label = "整会话默认（不指定发信人）",
+                                selected = selectedPreviewSender == null,
+                                onClick = { previewSenderId = null }
+                            )
+                        }
+                        items(convSenders, key = { it.id }) { sender ->
+                            val tag = if (sender.userConfirmed) "已确认" else "未确认"
+                            IosFilterPill(
+                                label = "${sender.displayName} ($tag)",
+                                selected = selectedPreviewSender?.id == sender.id,
+                                onClick = { previewSenderId = sender.id }
+                            )
+                        }
+                    }
+                }
+
+                val previewTargets = if (selectedPreviewConv == null) {
+                    listOf(
+                        "微信示例会话" to MessageSource(SourceApp.WECHAT, "sample_wc", null, IdentityConfidence.UNKNOWN, false),
+                        "QQ示例会话" to MessageSource(SourceApp.QQ, "sample_qq", null, IdentityConfidence.UNKNOWN, false)
+                    )
+                } else {
+                    val appEnum = runCatching { SourceApp.valueOf(selectedPreviewConv.app) }.getOrDefault(SourceApp.OTHER)
+                    val title = buildString {
+                        append(appEnum.displayName)
+                        append(" · ")
+                        append(selectedPreviewConv.displayName)
+                        if (selectedPreviewSender != null) {
+                            append(" · 发信人:")
+                            append(selectedPreviewSender.displayName)
+                        }
+                    }
+                    val source = MessageSource(
+                        app = appEnum,
+                        conversationId = selectedPreviewConv.id,
+                        senderId = selectedPreviewSender?.id,
+                        senderConfidence = runCatching {
+                            IdentityConfidence.valueOf(selectedPreviewSender?.identityConfidence ?: "UNKNOWN")
+                        }.getOrDefault(IdentityConfidence.UNKNOWN),
+                        senderUserConfirmed = selectedPreviewSender?.userConfirmed ?: false
+                    )
+                    listOf(title to source)
+                }
+
+                IosGroupedSection(
+                    header = "最终命中预览",
+                    headerTooltip = "覆盖优先级：群内发信人 > 指定会话 > 已确认联系人 > 应用 > 全局默认"
+                ) {
+                    previewTargets.forEachIndexed { idx, (label, source) ->
+                        if (idx > 0) IosInsetDivider()
+                        val resolved = container.policyResolver.resolve(source, previewMode, domainRules)
+                        IosSettingsRow(
+                            icon = Icons.Default.AccountTree,
+                            iconTint = colors.accentBlue,
+                            title = label,
+                            subtitle = resolved.trace.joinToString("\n"),
+                            valueText = UiFormatters.formatPolicyStrategyShort(resolved.strategy.name),
+                            valueColor = strategyColor(resolved.strategy.name)
                         )
                     }
                 }
@@ -466,11 +516,15 @@ fun PolicyScreen(
     }
 }
 
-private fun strategyColor(strategy: String): Color = when (strategy) {
-    "ALWAYS_WAKE" -> IosPalette.Red
-    "HIGH_ATTENTION" -> IosPalette.Amber
-    "SMART" -> IosPalette.AccentBlue
-    "LOW_ATTENTION" -> IosPalette.IceBlue
-    "NEVER_WAKE" -> IosPalette.LabelSecondary
-    else -> IosPalette.Green
+@Composable
+private fun strategyColor(strategy: String): Color {
+    val colors = IosTheme.colors
+    return when (strategy) {
+        "ALWAYS_WAKE" -> colors.red
+        "HIGH_ATTENTION" -> colors.orange
+        "SMART" -> colors.accentBlue
+        "LOW_ATTENTION" -> colors.napTeal
+        "NEVER_WAKE" -> colors.labelSecondary
+        else -> colors.green
+    }
 }

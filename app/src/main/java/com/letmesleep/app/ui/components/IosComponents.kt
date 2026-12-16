@@ -3,15 +3,9 @@ package com.letmesleep.app.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -20,11 +14,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -33,415 +25,85 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.letmesleep.app.ui.theme.IosPalette
-import kotlinx.coroutines.delay
-import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.roundToInt
-import kotlin.math.sin
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import com.letmesleep.app.ui.theme.IosTheme
 
-private data class StarSpec(
-    val xFraction: Float,
-    val yFraction: Float,
-    val radiusDp: Float,
-    val phaseOffset: Float,
-    val isGold: Boolean,
-    val isFourPoint: Boolean
-)
-
-private val NOCTURNE_STARS = List(30) { idx ->
-    val seed = (idx * 7919 + 104729)
-    val xf = ((seed * 31) % 97) / 100f + 0.015f
-    val yf = ((seed * 53) % 72) / 100f + 0.02f
-    val r = if (idx % 6 == 0) 2.2f else if (idx % 2 == 0) 1.15f else 0.8f
-    val phase = (idx * 0.41f) % (2f * PI.toFloat())
-    StarSpec(
-        xFraction = xf,
-        yFraction = yf,
-        radiusDp = r,
-        phaseOffset = phase,
-        isGold = idx % 5 == 0,
-        isFourPoint = idx % 7 == 0
-    )
-}
-
-/**
- * Deep-space celestial aurora backdrop with subtle twinkling stars & moonlight sparkles.
- * Zero object allocations inside Canvas draw block.
- */
 @Composable
-fun NocturneAmbientBackdrop(
-    accentColor: Color,
-    secondaryColor: Color = IosPalette.AuroraViolet,
-    modifier: Modifier = Modifier
-) {
-    val animatedAccent by animateColorAsState(
-        targetValue = accentColor,
-        animationSpec = tween(520, easing = FastOutSlowInEasing),
-        label = "backdrop_accent"
-    )
-    val animatedSecondary by animateColorAsState(
-        targetValue = secondaryColor,
-        animationSpec = tween(520, easing = FastOutSlowInEasing),
-        label = "backdrop_secondary"
-    )
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .drawWithCache {
-                val skyBrush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF050710),
-                        Color(0xFF0A1024),
-                        Color(0xFF05070E)
-                    )
-                )
-                val c1 = Offset(size.width * 0.28f, size.height * 0.18f)
-                val r1 = size.width * 0.92f
-                val aurora1 = Brush.radialGradient(
-                    colors = listOf(
-                        animatedAccent.copy(alpha = 0.22f),
-                        animatedAccent.copy(alpha = 0.06f),
-                        Color.Transparent
-                    ),
-                    center = c1,
-                    radius = r1
-                )
-                val c2 = Offset(size.width * 0.76f, size.height * 0.48f)
-                val r2 = size.width * 0.78f
-                val aurora2 = Brush.radialGradient(
-                    colors = listOf(
-                        animatedSecondary.copy(alpha = 0.16f),
-                        animatedSecondary.copy(alpha = 0.03f),
-                        Color.Transparent
-                    ),
-                    center = c2,
-                    radius = r2
-                )
-
-                onDrawBehind {
-                    drawRect(brush = skyBrush)
-                    drawCircle(brush = aurora1, center = c1, radius = r1)
-                    drawCircle(brush = aurora2, center = c2, radius = r2)
-                    for (star in NOCTURNE_STARS) {
-                        val alpha = 0.24f + (star.phaseOffset / (2f * PI.toFloat())) * 0.24f
-                        val center = Offset(size.width * star.xFraction, size.height * star.yFraction)
-                        val starColor = (if (star.isGold) IosPalette.MoonlightGold else Color.White).copy(alpha = alpha)
-                        if (star.isFourPoint) {
-                            val arm = (star.radiusDp * 2.2f).dp.toPx()
-                            val stroke = 1.dp.toPx()
-                            drawLine(
-                                color = starColor,
-                                start = Offset(center.x - arm, center.y),
-                                end = Offset(center.x + arm, center.y),
-                                strokeWidth = stroke,
-                                cap = StrokeCap.Round
-                            )
-                            drawLine(
-                                color = starColor,
-                                start = Offset(center.x, center.y - arm),
-                                end = Offset(center.x, center.y + arm),
-                                strokeWidth = stroke,
-                                cap = StrokeCap.Round
-                            )
-                        } else {
-                            drawCircle(
-                                color = starColor,
-                                radius = star.radiusDp.dp.toPx(),
-                                center = center
-                            )
-                        }
-                    }
-                }
-            }
-    )
-}
-
-/**
- * One-shot staggered entrance animation for list/card sections.
- */
-@Composable
-fun NocturneStaggerItem(
-    index: Int,
+fun IosCard(
     modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
-) {
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        val delayMs = (index.coerceIn(0, 8) * 38L)
-        if (delayMs > 0L) delay(delayMs)
-        visible = true
-    }
-    val alpha by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(260, easing = FastOutSlowInEasing),
-        label = "stagger_alpha"
-    )
-    val offsetY by animateDpAsState(
-        targetValue = if (visible) 0.dp else 14.dp,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
-        label = "stagger_y"
-    )
-    Box(
-        modifier = modifier.graphicsLayer {
-            this.alpha = alpha
-            this.translationY = offsetY.toPx()
-        }
-    ) {
-        content()
-    }
-}
-
-/**
- * Per-character rolling digit transition for clocks & counters.
- */
-@Composable
-fun RollingClockText(
-    text: String,
-    style: TextStyle,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        text.forEachIndexed { idx, ch ->
-            AnimatedContent(
-                targetState = ch,
-                transitionSpec = {
-                    (slideInVertically(spring(0.80f, 450f)) { it / 2 } + fadeIn(tween(150)))
-                        .togetherWith(slideOutVertically(tween(130)) { -it / 2 } + fadeOut(tween(110)))
-                },
-                label = "rolling_char_$idx"
-            ) { targetChar ->
-                Text(
-                    text = targetChar.toString(),
-                    style = style,
-                    color = color
-                )
-            }
-        }
-    }
-}
-
-/**
- * Smoothly animated integer counter for dashboard & briefing cards.
- */
-@Composable
-fun AnimatedIntCounter(
-    targetValue: Int,
-    style: TextStyle,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    val animated by animateIntAsState(
-        targetValue = targetValue,
-        animationSpec = tween(420, easing = FastOutSlowInEasing),
-        label = "int_counter"
-    )
-    Text(
-        text = animated.toString(),
-        style = style,
-        color = color,
-        modifier = modifier
-    )
-}
-
-/**
- * Smooth 180-degree rotating chevron for accordion sections.
- */
-@Composable
-fun RotatingChevron(
-    expanded: Boolean,
-    tint: Color = IosPalette.LabelSecondary,
-    modifier: Modifier = Modifier
-) {
-    val rotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-        label = "chevron_rot"
-    )
-    Icon(
-        imageVector = Icons.Default.ExpandMore,
-        contentDescription = if (expanded) "收起" else "展开",
-        tint = tint,
-        modifier = modifier.graphicsLayer { rotationZ = rotation }
-    )
-}
-
-fun Modifier.tactilePressScale(
-    pressedScale: Float = 0.965f,
-    enabled: Boolean = true
-): Modifier = composed {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 600f),
-        label = "tactile_scale"
-    )
-    this.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
-    }
-}
-
-@Composable
-fun NocturnePrimaryButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    accentColor: Color = IosPalette.AccentBlue,
-    secondaryColor: Color = IosPalette.AuroraIndigo,
-    icon: ImageVector? = null
-) {
-    val haptics = LocalHapticFeedback.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.965f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 600f),
-        label = "primary_btn_scale"
-    )
-    val animatedStart by animateColorAsState(
-        targetValue = if (enabled) accentColor else IosPalette.ElevatedSurface,
-        animationSpec = tween(220),
-        label = "btn_start"
-    )
-    val animatedEnd by animateColorAsState(
-        targetValue = if (enabled) secondaryColor else IosPalette.ElevatedSurface,
-        animationSpec = tween(220),
-        label = "btn_end"
-    )
-
-    val shape = RoundedCornerShape(16.dp)
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(54.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(shape)
-            .background(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(animatedStart, animatedEnd)
-                )
-            )
-            .border(
-                width = 0.75.dp,
-                brush = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.36f), Color.White.copy(alpha = 0.06f))
-                ),
-                shape = shape
-            )
-            .clickable(
-                enabled = enabled,
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onClick()
-                }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (enabled) Color.White else IosPalette.LabelTertiary
-            )
-        }
-    }
-}
-
-@Composable
-fun NocturneGlassCard(
-    modifier: Modifier = Modifier,
-    cornerRadiusDp: Int = 20,
-    surfaceColor: Color = IosPalette.GlassCardSurface,
+    cornerRadiusDp: Int = 14,
+    backgroundColor: Color = IosTheme.colors.secondaryGroupedBackground,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val colors = IosTheme.colors
     val shape = RoundedCornerShape(cornerRadiusDp.dp)
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
-        color = surfaceColor,
-        border = BorderStroke(
-            width = 0.75.dp,
-            brush = Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.15f),
-                    Color.White.copy(alpha = 0.03f)
-                )
-            )
-        )
+        color = backgroundColor,
+        border = if (colors.isDark) null else BorderStroke(0.5.dp, colors.separator.copy(alpha = 0.45f)),
+        shadowElevation = if (colors.isDark) 0.dp else 0.5.dp
     ) {
         Column(content = content)
     }
@@ -452,36 +114,45 @@ fun IosGroupedSection(
     header: String? = null,
     footer: String? = null,
     modifier: Modifier = Modifier,
+    headerTooltip: String? = null,
     headerAction: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val colors = IosTheme.colors
     Column(modifier = modifier.fillMaxWidth()) {
-        if (!header.isNullOrBlank() || headerAction != null) {
+        if (!header.isNullOrBlank() || headerTooltip != null || headerAction != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 14.dp, end = 8.dp, bottom = 6.dp),
+                    .padding(start = 14.dp, end = 10.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (!header.isNullOrBlank()) {
-                    Text(
-                        text = header,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = IosPalette.LabelSecondary
-                    )
-                } else {
-                    Spacer(modifier = Modifier.width(1.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    if (!header.isNullOrBlank()) {
+                        Text(
+                            text = header,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.labelSecondary
+                        )
+                    }
+                    if (!headerTooltip.isNullOrBlank()) {
+                        IosTooltipIcon(text = headerTooltip)
+                    }
                 }
                 headerAction?.invoke()
             }
         }
-        NocturneGlassCard(cornerRadiusDp = 18, content = content)
+        IosCard(cornerRadiusDp = 14, content = content)
         if (!footer.isNullOrBlank()) {
             Text(
                 text = footer,
                 style = MaterialTheme.typography.bodySmall,
-                color = IosPalette.LabelTertiary,
+                color = colors.labelSecondary,
                 modifier = Modifier.padding(start = 14.dp, top = 6.dp, end = 14.dp)
             )
         }
@@ -489,11 +160,11 @@ fun IosGroupedSection(
 }
 
 @Composable
-fun IosInsetDivider(startPaddingDp: Int = 54) {
+fun IosInsetDivider(startPaddingDp: Int = 56) {
     HorizontalDivider(
         modifier = Modifier.padding(start = startPaddingDp.dp),
         thickness = 0.5.dp,
-        color = IosPalette.Separator
+        color = IosTheme.colors.separator
     )
 }
 
@@ -503,32 +174,32 @@ fun IosSettingsRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     icon: ImageVector? = null,
-    iconTint: Color = IosPalette.AccentBlue,
+    iconTint: Color = IosTheme.colors.accentBlue,
+    titleTooltip: String? = null,
+    titleTooltipWarning: Boolean = false,
     valueText: String? = null,
-    valueColor: Color = IosPalette.LabelSecondary,
+    valueColor: Color = IosTheme.colors.labelSecondary,
     showChevron: Boolean = false,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
+    val colors = IosTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && onClick != null) 0.985f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 550f),
-        label = "row_press_scale"
+    val pressAlpha by animateFloatAsState(
+        targetValue = if (pressed && onClick != null) 0.72f else 1f,
+        animationSpec = tween(100),
+        label = "row_alpha"
     )
 
     val rowModifier = modifier
         .fillMaxWidth()
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
+        .graphicsLayer { alpha = pressAlpha }
         .let {
             if (onClick != null) {
                 it.clickable(
                     interactionSource = interactionSource,
-                    indication = androidx.compose.foundation.LocalIndication.current,
+                    indication = null,
                     onClick = onClick
                 )
             } else {
@@ -544,13 +215,9 @@ fun IosSettingsRow(
         if (icon != null) {
             Box(
                 modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(iconTint, iconTint.copy(alpha = 0.72f))
-                        )
-                    ),
+                    .size(29.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(iconTint),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -564,18 +231,28 @@ fun IosSettingsRow(
         }
 
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = IosPalette.LabelPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.labelPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (!titleTooltip.isNullOrBlank()) {
+                    IosTooltipIcon(text = titleTooltip, isWarning = titleTooltipWarning)
+                }
+            }
             if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = IosPalette.LabelSecondary,
+                    color = colors.labelSecondary,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -583,11 +260,11 @@ fun IosSettingsRow(
         }
 
         if (trailing != null) {
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             trailing()
         } else {
             if (!valueText.isNullOrBlank()) {
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = valueText,
                     style = MaterialTheme.typography.bodyMedium,
@@ -597,12 +274,12 @@ fun IosSettingsRow(
                 )
             }
             if (showChevron) {
-                Spacer(modifier = Modifier.width(2.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = IosPalette.LabelTertiary,
-                    modifier = Modifier.size(20.dp)
+                    tint = colors.labelTertiary,
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }
@@ -610,72 +287,142 @@ fun IosSettingsRow(
 }
 
 @Composable
-fun NocturneStepperRow(
+fun IosActionRow(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    textColor: Color = IosTheme.colors.accentBlue,
+    enabled: Boolean = true
+) {
+    val colors = IosTheme.colors
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = if (enabled) textColor else colors.labelTertiary
+        )
+    }
+}
+
+@Composable
+fun IosSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    checkedColor: Color = IosTheme.colors.green
+) {
+    val colors = IosTheme.colors
+    val haptics = LocalHapticFeedback.current
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) checkedColor else colors.switchOffTrack,
+        animationSpec = tween(180),
+        label = "ios_switch_track"
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 22.dp else 2.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+        label = "ios_switch_thumb"
+    )
+    Box(
+        modifier = modifier
+            .sizeIn(minWidth = 51.dp, minHeight = 48.dp)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCheckedChange(!checked)
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .width(51.dp)
+                .height(31.dp)
+                .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+                .clip(CircleShape)
+                .background(trackColor),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffset)
+                    .size(27.dp)
+                    .shadow(2.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(Color.White)
+            )
+        }
+    }
+}
+
+@Composable
+fun IosStepperRow(
     title: String,
-    subtitle: String? = null,
     value: Int,
     unit: String = "分钟",
     minValue: Int = 0,
     maxValue: Int = 120,
     step: Int = 5,
+    tooltipText: String? = null,
     onValueChange: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = IosTheme.colors
     val haptics = LocalHapticFeedback.current
-    val minusInteraction = remember { MutableInteractionSource() }
-    val minusPressed by minusInteraction.collectIsPressedAsState()
-    val minusScale by animateFloatAsState(
-        targetValue = if (minusPressed && value > minValue) 0.88f else 1f,
-        animationSpec = spring(0.55f, 600f),
-        label = "minus_scale"
-    )
-    val plusInteraction = remember { MutableInteractionSource() }
-    val plusPressed by plusInteraction.collectIsPressedAsState()
-    val plusScale by animateFloatAsState(
-        targetValue = if (plusPressed && value < maxValue) 0.88f else 1f,
-        animationSpec = spring(0.55f, 600f),
-        label = "plus_scale"
-    )
-
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
-                color = IosPalette.LabelPrimary
+                color = colors.labelPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = IosPalette.LabelSecondary
-                )
+            if (!tooltipText.isNullOrBlank()) {
+                IosTooltipIcon(text = tooltipText)
             }
         }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = "$value $unit",
+            style = MaterialTheme.typography.titleSmall,
+            color = colors.accentBlue,
+            modifier = Modifier.padding(end = 10.dp)
+        )
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .height(44.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(colors.tertiaryGroupedBackground),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .graphicsLayer {
-                        scaleX = minusScale
-                        scaleY = minusScale
-                    }
-                    .clip(CircleShape)
-                    .background(IosPalette.ElevatedSurface)
-                    .border(0.5.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                    .clickable(
-                        enabled = value > minValue,
-                        interactionSource = minusInteraction,
-                        indication = null
-                    ) {
+                    .width(48.dp)
+                    .fillMaxHeight()
+                    .clickable(enabled = value > minValue) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onValueChange((value - step).coerceAtLeast(minValue))
                     },
@@ -684,32 +431,20 @@ fun NocturneStepperRow(
                 Icon(
                     imageVector = Icons.Default.Remove,
                     contentDescription = "减少",
-                    tint = if (value > minValue) IosPalette.LabelPrimary else IosPalette.LabelTertiary,
+                    tint = if (value > minValue) colors.labelPrimary else colors.labelTertiary,
                     modifier = Modifier.size(16.dp)
                 )
             }
-            Text(
-                text = "$value $unit",
-                style = MaterialTheme.typography.titleSmall,
-                color = IosPalette.IceBlue,
-                modifier = Modifier.width(64.dp),
-                textAlign = TextAlign.Center
+            VerticalDivider(
+                modifier = Modifier.height(22.dp),
+                thickness = 0.5.dp,
+                color = colors.separator
             )
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .graphicsLayer {
-                        scaleX = plusScale
-                        scaleY = plusScale
-                    }
-                    .clip(CircleShape)
-                    .background(IosPalette.ElevatedSurface)
-                    .border(0.5.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                    .clickable(
-                        enabled = value < maxValue,
-                        interactionSource = plusInteraction,
-                        indication = null
-                    ) {
+                    .width(48.dp)
+                    .fillMaxHeight()
+                    .clickable(enabled = value < maxValue) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onValueChange((value + step).coerceAtMost(maxValue))
                     },
@@ -718,66 +453,11 @@ fun NocturneStepperRow(
                 Icon(
                     imageVector = Icons.Default.Add,
                     contentDescription = "增加",
-                    tint = if (value < maxValue) IosPalette.LabelPrimary else IosPalette.LabelTertiary,
+                    tint = if (value < maxValue) colors.labelPrimary else colors.labelTertiary,
                     modifier = Modifier.size(16.dp)
                 )
             }
         }
-    }
-}
-
-@Composable
-fun NocturneQuickChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    accentColor: Color = IosPalette.AccentBlue
-) {
-    val haptics = LocalHapticFeedback.current
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) accentColor.copy(alpha = 0.22f) else IosPalette.GlassCardSurface,
-        animationSpec = tween(180),
-        label = "chip_bg"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) accentColor.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.10f),
-        animationSpec = tween(180),
-        label = "chip_border"
-    )
-    val textColor by animateColorAsState(
-        targetValue = if (selected) IosPalette.LabelPrimary else IosPalette.LabelSecondary,
-        animationSpec = tween(180),
-        label = "chip_text"
-    )
-    val scale by animateFloatAsState(
-        targetValue = if (selected) 1.03f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
-        label = "chip_scale"
-    )
-
-    Box(
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(50))
-            .background(bgColor)
-            .border(0.75.dp, borderColor, RoundedCornerShape(50))
-            .clickable {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            }
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = textColor
-        )
     }
 }
 
@@ -788,66 +468,57 @@ fun IosSegmentedControl(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = IosTheme.colors
     val haptics = LocalHapticFeedback.current
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(40.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(IosPalette.GlassCardSurface)
-            .border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-            .padding(3.dp)
+            .height(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.segmentedBackground)
+            .padding(2.dp)
     ) {
         val segmentWidth = maxWidth / options.size.coerceAtLeast(1)
         val thumbOffset by animateDpAsState(
             targetValue = segmentWidth * selectedIndex,
-            animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
-            label = "segmented_thumb"
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
+            label = "seg_thumb"
         )
-
         Box(
             modifier = Modifier
                 .offset(x = thumbOffset)
                 .width(segmentWidth)
-                .height(34.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            IosPalette.SegmentedThumb,
-                            IosPalette.SegmentedThumb.copy(alpha = 0.82f)
-                        )
-                    )
-                )
-                .border(
-                    0.75.dp,
-                    Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.04f))
-                    ),
-                    RoundedCornerShape(9.dp)
-                )
+                .fillMaxHeight()
+                .shadow(if (colors.isDark) 0.dp else 1.dp, RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(8.dp))
+                .background(colors.segmentedThumb)
         )
-
         Row(modifier = Modifier.fillMaxSize()) {
             options.forEachIndexed { index, label ->
+                val selected = index == selectedIndex
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(9.dp))
-                        .clickable {
-                            if (index != selectedIndex) {
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            if (!selected) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(index)
                             }
-                            onSelect(index)
                         },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (index == selectedIndex) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (index == selectedIndex) IosPalette.LabelPrimary else IosPalette.LabelSecondary
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) colors.labelPrimary else colors.labelSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -856,422 +527,543 @@ fun IosSegmentedControl(
 }
 
 @Composable
-fun CompactStatusBadge(
-    text: String,
-    icon: ImageVector,
-    color: Color,
+fun IosFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null
+    accentColor: Color = IosTheme.colors.accentBlue,
+    horizontalPaddingDp: Int = 12
 ) {
-    val shape = RoundedCornerShape(50)
-    Row(
+    val colors = IosTheme.colors
+    val haptics = LocalHapticFeedback.current
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) accentColor else colors.secondaryGroupedBackground,
+        animationSpec = tween(160),
+        label = "pill_bg"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) Color.White else colors.labelSecondary,
+        animationSpec = tween(160),
+        label = "pill_txt"
+    )
+    Box(
         modifier = modifier
-            .clip(shape)
-            .background(color.copy(alpha = 0.16f))
-            .border(0.6.dp, color.copy(alpha = 0.30f), shape)
-            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+            .clip(CircleShape)
+            .background(bgColor)
+            .let {
+                if (!selected) {
+                    it.border(0.5.dp, colors.separator, CircleShape)
+                } else {
+                    it
+                }
+            }
+            .clickable {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(horizontal = horizontalPaddingDp.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = text,
-            tint = color,
-            modifier = Modifier.size(14.dp)
-        )
         Text(
-            text = text,
+            text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = color
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = textColor,
+            maxLines = 1
         )
     }
 }
 
 @Composable
-fun PrecisionSleepDial(
-    progress: Float,
-    primaryLabel: String,
-    secondaryLabel: String,
-    tickCount: Int = 60,
-    accentColor: Color = IosPalette.AccentBlue,
-    interactive: Boolean = true,
-    breathing: Boolean = false,
-    badgeText: String? = null,
-    cardinalLabels: List<String> = emptyList(),
-    onTapCenter: (() -> Unit)? = null,
-    onDragProgress: ((Float) -> Unit)? = null,
-    onDragFinished: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+fun IosStatusPill(
+    text: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null
 ) {
-    val haptics = LocalHapticFeedback.current
-    var lastTickIndex by remember { mutableIntStateOf(-1) }
-    var isDragging by remember { mutableStateOf(false) }
-
-    val clampedProgress = progress.coerceIn(0f, 1f)
-    val animatedProgress by animateFloatAsState(
-        targetValue = clampedProgress,
-        animationSpec = if (isDragging) snap() else spring(dampingRatio = 0.78f, stiffness = 320f),
-        label = "dial_progress"
-    )
-    val animatedAccent by animateColorAsState(
-        targetValue = accentColor,
-        animationSpec = tween(280, easing = FastOutSlowInEasing),
-        label = "dial_accent"
-    )
-    val knobScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.28f else 1f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 500f),
-        label = "knob_scale"
-    )
-
-    val breathAlphaState: androidx.compose.runtime.State<Float>?
-    val orbitalDegState: androidx.compose.runtime.State<Float>?
-    if (breathing) {
-        val infinite = rememberInfiniteTransition(label = "dial_ambient")
-        breathAlphaState = infinite.animateFloat(
-            initialValue = 0.05f,
-            targetValue = 0.22f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(2600, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "breath_alpha"
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.14f))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.size(13.dp)
+            )
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            maxLines = 1
         )
-        orbitalDegState = infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(14_000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "orbital_deg"
-        )
-    } else {
-        breathAlphaState = null
-        orbitalDegState = null
     }
+}
 
+@Composable
+fun IosPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    color: Color = IosTheme.colors.accentBlue,
+    icon: ImageVector? = null
+) {
+    val colors = IosTheme.colors
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 550f),
+        label = "ios_btn_scale"
+    )
+    val bg by animateColorAsState(
+        targetValue = if (enabled) color else colors.tertiaryGroupedBackground,
+        animationSpec = tween(180),
+        label = "ios_btn_bg"
+    )
     Box(
-        modifier = modifier.size(252.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (pressed && enabled) 0.88f else 1f
+            }
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onClick()
+                }
+            ),
         contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (enabled) Color.White else colors.labelTertiary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (enabled) Color.White else colors.labelTertiary
+            )
+        }
+    }
+}
+
+@Composable
+fun IosSecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    textColor: Color = IosTheme.colors.accentBlue,
+    icon: ImageVector? = null
+) {
+    val colors = IosTheme.colors
+    val haptics = LocalHapticFeedback.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.secondaryGroupedBackground)
+            .border(0.5.dp, colors.separator, RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (enabled) textColor else colors.labelTertiary,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (enabled) textColor else colors.labelTertiary
+            )
+        }
+    }
+}
+
+@Composable
+fun IosTooltipIcon(
+    text: String,
+    modifier: Modifier = Modifier,
+    isWarning: Boolean = false
+) {
+    val colors = IosTheme.colors
+    var expanded by remember { mutableStateOf(false) }
+    val tint = if (isWarning) colors.orange else colors.labelTertiary
+
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .clickable { expanded = !expanded },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isWarning) Icons.Outlined.ErrorOutline else Icons.Outlined.Info,
+                contentDescription = "说明",
+                tint = tint,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+
+        if (expanded) {
+            val density = LocalDensity.current
+            val positionProvider = remember(density) {
+                val gapPx = with(density) { 8.dp.roundToPx() }
+                val marginPx = with(density) { 16.dp.roundToPx() }
+                object : PopupPositionProvider {
+                    override fun calculatePosition(
+                        anchorBounds: IntRect,
+                        windowSize: IntSize,
+                        layoutDirection: LayoutDirection,
+                        popupContentSize: IntSize
+                    ): IntOffset {
+                        val idealX = anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2
+                        val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+                        val x = idealX.coerceIn(marginPx, maxX)
+                        val aboveY = anchorBounds.top - popupContentSize.height - gapPx
+                        val y = if (aboveY >= marginPx) {
+                            aboveY
+                        } else {
+                            (anchorBounds.bottom + gapPx).coerceAtMost((windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx))
+                        }
+                        return IntOffset(x, y)
+                    }
+                }
+            }
+            Popup(
+                popupPositionProvider = positionProvider,
+                onDismissRequest = { expanded = false },
+                properties = PopupProperties(focusable = true)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .widthIn(min = 160.dp, max = 280.dp)
+                        .clickable { expanded = false },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (colors.isDark) Color(0xFF2C2C2E) else Color(0xFFFFFFFF),
+                    shadowElevation = 10.dp,
+                    border = BorderStroke(0.5.dp, colors.separator)
+                ) {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                        color = colors.labelPrimary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun IosLargeNavBar(
+    title: String,
+    modifier: Modifier = Modifier,
+    titleTooltip: String? = null,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null
+) {
+    val colors = IosTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            leading?.invoke()
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineMedium,
+                color = colors.labelPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!titleTooltip.isNullOrBlank()) {
+                IosTooltipIcon(text = titleTooltip)
+            }
+        }
+        if (trailing != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                content = trailing
+            )
+        }
+    }
+}
+
+@Composable
+fun IosSubpageScaffold(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    backLabel: String = "返回",
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val colors = IosTheme.colors
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.systemBackground)
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .let { base ->
-                    if (interactive && onDragProgress != null) {
-                        base.pointerInput(tickCount) {
-                            detectDragGestures(
-                                onDragStart = { isDragging = true },
-                                onDragEnd = {
-                                    isDragging = false
-                                    onDragFinished?.invoke()
-                                },
-                                onDragCancel = {
-                                    isDragging = false
-                                    onDragFinished?.invoke()
-                                }
-                            ) { change, _ ->
-                                change.consume()
-                                val cx = size.width / 2f
-                                val cy = size.height / 2f
-                                val dx = change.position.x - cx
-                                val dy = change.position.y - cy
-                                val angleRad = atan2(dy.toDouble(), dx.toDouble())
-                                var deg = Math.toDegrees(angleRad) + 90.0
-                                if (deg < 0) deg += 360.0
-                                val p = (deg / 360.0).toFloat().coerceIn(0f, 1f)
-                                val currentTick = (p * tickCount).roundToInt()
-                                if (currentTick != lastTickIndex) {
-                                    lastTickIndex = currentTick
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                                onDragProgress(p)
-                            }
-                        }
-                    } else {
-                        base
-                    }
-                }
-                .drawWithCache {
-                    val strokePx = 15.dp.toPx()
-                    val outerRadius = (size.minDimension / 2f) - 20.dp.toPx()
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    val tickOuter = outerRadius - strokePx / 2f - 7.dp.toPx()
-
-                    val tickStarts = Array(tickCount) { i ->
-                        val fraction = i.toFloat() / tickCount
-                        val isMajor = i % 5 == 0
-                        val angle = fraction * 2f * PI.toFloat() - (PI.toFloat() / 2f)
-                        val tickLen = if (isMajor) 7.dp.toPx() else 3.5.dp.toPx()
-                        val startR = tickOuter - tickLen
-                        Offset(center.x + startR * cos(angle), center.y + startR * sin(angle))
-                    }
-                    val tickEnds = Array(tickCount) { i ->
-                        val fraction = i.toFloat() / tickCount
-                        val angle = fraction * 2f * PI.toFloat() - (PI.toFloat() / 2f)
-                        Offset(center.x + tickOuter * cos(angle), center.y + tickOuter * sin(angle))
-                    }
-
-                    val bgBrush = Brush.radialGradient(
-                        colors = listOf(
-                            animatedAccent.copy(alpha = if (breathing) 0.14f else 0.08f),
-                            Color(0xFF0A0F1F).copy(alpha = 0.68f),
-                            Color.Transparent
-                        ),
-                        center = center,
-                        radius = outerRadius
-                    )
-                    val arcBrush = Brush.sweepGradient(
-                        colors = listOf(
-                            IosPalette.VelvetIndigo,
-                            animatedAccent,
-                            IosPalette.IceBlue,
-                            IosPalette.MoonlightGold.copy(alpha = 0.85f),
-                            animatedAccent
-                        ),
-                        center = center
-                    )
-                    val orbBrush = Brush.sweepGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            animatedAccent.copy(alpha = 0.55f),
-                            IosPalette.MoonlightGold.copy(alpha = 0.85f)
-                        ),
-                        center = center
-                    )
-
-                    val hairlineStroke = Stroke(width = 0.6.dp.toPx())
-                    val trackStroke = Stroke(width = strokePx)
-                    val glowStroke = Stroke(width = strokePx + 6.dp.toPx(), cap = StrokeCap.Round)
-                    val arcStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
-                    val breathOuterStroke = Stroke(width = 2.dp.toPx())
-                    val breathInnerStroke = Stroke(width = strokePx + 12.dp.toPx())
-                    val orbStroke = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
-
-                    val arcTopLeft = Offset(center.x - outerRadius, center.y - outerRadius)
-                    val arcSize = Size(outerRadius * 2f, outerRadius * 2f)
-                    val trackR = outerRadius + 8.dp.toPx()
-                    val orbTopLeft = Offset(center.x - trackR, center.y - trackR)
-                    val orbSize = Size(trackR * 2f, trackR * 2f)
-
-                    val majorTickWidth = 1.6.dp.toPx()
-                    val minorTickWidth = 1.dp.toPx()
-                    val litMajorColor = animatedAccent.copy(alpha = 0.92f)
-                    val litMinorColor = animatedAccent.copy(alpha = 0.45f)
-
-                    onDrawBehind {
-                        drawCircle(brush = bgBrush, radius = outerRadius, center = center)
-
-                        for (i in 0 until tickCount) {
-                            val fraction = i.toFloat() / tickCount
-                            val isLit = fraction <= animatedProgress
-                            val isMajor = i % 5 == 0
-                            val tickColor = when {
-                                isLit && isMajor -> litMajorColor
-                                isLit -> litMinorColor
-                                isMajor -> IosPalette.LabelTertiary
-                                else -> IosPalette.Separator
-                            }
-                            drawLine(
-                                color = tickColor,
-                                start = tickStarts[i],
-                                end = tickEnds[i],
-                                strokeWidth = if (isMajor) majorTickWidth else minorTickWidth,
-                                cap = StrokeCap.Round
-                            )
-                        }
-
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.10f),
-                            radius = outerRadius - strokePx / 2f,
-                            center = center,
-                            style = hairlineStroke
-                        )
-
-                        if (breathing) {
-                            val breathAlpha = breathAlphaState?.value ?: 0f
-                            drawCircle(
-                                color = animatedAccent.copy(alpha = breathAlpha * 0.65f),
-                                radius = trackR,
-                                center = center,
-                                style = breathOuterStroke
-                            )
-                            drawCircle(
-                                color = animatedAccent.copy(alpha = breathAlpha),
-                                radius = outerRadius,
-                                center = center,
-                                style = breathInnerStroke
-                            )
-                        }
-
-                        drawCircle(
-                            color = Color(0xFF13192D),
-                            radius = outerRadius,
-                            center = center,
-                            style = trackStroke
-                        )
-
-                        val sweep = (animatedProgress * 360f).coerceAtLeast(4f)
-                        drawArc(
-                            color = animatedAccent.copy(alpha = 0.24f),
-                            startAngle = -90f,
-                            sweepAngle = sweep,
-                            useCenter = false,
-                            topLeft = arcTopLeft,
-                            size = arcSize,
-                            style = glowStroke
-                        )
-                        drawArc(
-                            brush = arcBrush,
-                            startAngle = -90f,
-                            sweepAngle = sweep,
-                            useCenter = false,
-                            topLeft = arcTopLeft,
-                            size = arcSize,
-                            style = arcStroke
-                        )
-
-                        if (breathing) {
-                            val orbitalDeg = orbitalDegState?.value ?: 0f
-                            drawArc(
-                                brush = orbBrush,
-                                startAngle = -90f + orbitalDeg - 22f,
-                                sweepAngle = 22f,
-                                useCenter = false,
-                                topLeft = orbTopLeft,
-                                size = orbSize,
-                                style = orbStroke
-                            )
-                            val orbRad = Math.toRadians((-90f + orbitalDeg).toDouble())
-                            val orbCenter = Offset(
-                                center.x + trackR * cos(orbRad).toFloat(),
-                                center.y + trackR * sin(orbRad).toFloat()
-                            )
-                            drawCircle(
-                                color = IosPalette.MoonlightGold.copy(alpha = 0.45f),
-                                radius = 5.5.dp.toPx(),
-                                center = orbCenter
-                            )
-                            drawCircle(
-                                color = Color.White,
-                                radius = 2.4.dp.toPx(),
-                                center = orbCenter
-                            )
-                        }
-
-                        if (interactive) {
-                            val endRad = Math.toRadians((-90f + sweep).toDouble())
-                            val knobCenter = Offset(
-                                center.x + outerRadius * cos(endRad).toFloat(),
-                                center.y + outerRadius * sin(endRad).toFloat()
-                            )
-                            if (isDragging) {
-                                drawCircle(
-                                    color = animatedAccent.copy(alpha = 0.28f),
-                                    radius = 16.dp.toPx(),
-                                    center = knobCenter
-                                )
-                            }
-                            drawCircle(
-                                color = Color.Black.copy(alpha = 0.45f),
-                                radius = 11.dp.toPx() * knobScale,
-                                center = knobCenter
-                            )
-                            drawCircle(
-                                color = Color.White,
-                                radius = 9.2.dp.toPx() * knobScale,
-                                center = knobCenter
-                            )
-                            drawCircle(
-                                color = animatedAccent,
-                                radius = 3.8.dp.toPx() * knobScale,
-                                center = knobCenter
-                            )
-                        }
-                    }
-                }
-        )
-
-        if (cardinalLabels.size == 4) {
-            val labelStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp)
-            Text(
-                text = cardinalLabels[0],
-                style = labelStyle,
-                color = IosPalette.LabelTertiary,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 42.dp)
-            )
-            Text(
-                text = cardinalLabels[1],
-                style = labelStyle,
-                color = IosPalette.LabelTertiary,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 42.dp)
-            )
-            Text(
-                text = cardinalLabels[2],
-                style = labelStyle,
-                color = IosPalette.LabelTertiary,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 42.dp)
-            )
-            Text(
-                text = cardinalLabels[3],
-                style = labelStyle,
-                color = IosPalette.LabelTertiary,
+                .fillMaxWidth()
+                .background(colors.barBackground)
+                .padding(horizontal = 8.dp, vertical = 8.dp)
+        ) {
+            Row(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .padding(start = 42.dp)
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .clip(RoundedCornerShape(24.dp))
-                .let { if (onTapCenter != null) it.clickable(onClick = onTapCenter) else it }
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            if (isDragging) {
-                Text(
-                    text = primaryLabel,
-                    style = MaterialTheme.typography.displaySmall,
-                    color = IosPalette.LabelPrimary
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onBack)
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = backLabel,
+                    tint = colors.accentBlue,
+                    modifier = Modifier.size(24.dp)
                 )
-            } else {
-                RollingClockText(
-                    text = primaryLabel,
-                    style = MaterialTheme.typography.displaySmall,
-                    color = IosPalette.LabelPrimary
+                Text(
+                    text = backLabel,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.accentBlue
                 )
             }
-            Spacer(modifier = Modifier.height(3.dp))
             Text(
-                text = secondaryLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = IosPalette.LabelSecondary
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.labelPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 84.dp)
             )
-            if (!badgeText.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(animatedAccent.copy(alpha = 0.18f))
-                        .border(0.5.dp, animatedAccent.copy(alpha = 0.35f), RoundedCornerShape(50))
-                        .padding(horizontal = 10.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = IosPalette.LabelPrimary
-                    )
-                }
+            if (trailing != null) {
+                Row(
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = trailing
+                )
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            content = content
+        )
+    }
+}
+
+@Composable
+fun IosSheetHeader(
+    title: String,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+    cancelText: String = "取消",
+    confirmText: String? = null,
+    confirmEnabled: Boolean = true,
+    onConfirm: (() -> Unit)? = null
+) {
+    val colors = IosTheme.colors
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = cancelText,
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.accentBlue,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onCancel)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = colors.labelPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 68.dp)
+        )
+        if (!confirmText.isNullOrBlank() && onConfirm != null) {
+            Text(
+                text = confirmText,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = if (confirmEnabled) colors.accentBlue else colors.labelTertiary,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = confirmEnabled, onClick = onConfirm)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun IosTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    singleLine: Boolean = true,
+    minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else 4,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default
+) {
+    val colors = IosTheme.colors
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = label?.let { { Text(it, style = MaterialTheme.typography.labelMedium) } },
+        placeholder = { Text(placeholder, color = colors.labelTertiary, style = MaterialTheme.typography.bodyMedium) },
+        singleLine = singleLine,
+        minLines = minLines,
+        maxLines = maxLines,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        shape = RoundedCornerShape(10.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = colors.labelPrimary,
+            unfocusedTextColor = colors.labelPrimary,
+            focusedContainerColor = colors.tertiaryGroupedBackground,
+            unfocusedContainerColor = colors.tertiaryGroupedBackground,
+            focusedBorderColor = colors.accentBlue,
+            unfocusedBorderColor = Color.Transparent,
+            cursorColor = colors.accentBlue,
+            focusedLabelColor = colors.accentBlue,
+            unfocusedLabelColor = colors.labelSecondary
+        ),
+        modifier = modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+fun RollingClockText(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        text.forEachIndexed { idx, ch ->
+            AnimatedContent(
+                targetState = ch,
+                transitionSpec = {
+                    (slideInVertically(spring(0.80f, 450f)) { it / 2 } + fadeIn(tween(140)))
+                        .togetherWith(slideOutVertically(tween(120)) { -it / 2 } + fadeOut(tween(100)))
+                },
+                label = "rolling_char_$idx"
+            ) { targetChar ->
+                Text(
+                    text = targetChar.toString(),
+                    style = style,
+                    color = color
+                )
             }
         }
     }
+}
+
+@Composable
+fun AnimatedIntCounter(
+    targetValue: Int,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val animated by animateIntAsState(
+        targetValue = targetValue,
+        animationSpec = tween(380, easing = FastOutSlowInEasing),
+        label = "int_counter"
+    )
+    Text(
+        text = animated.toString(),
+        style = style,
+        color = color,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun RotatingChevron(
+    expanded: Boolean,
+    tint: Color = IosTheme.colors.labelSecondary,
+    modifier: Modifier = Modifier
+) {
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "chevron_rot"
+    )
+    Icon(
+        imageVector = Icons.Default.ExpandMore,
+        contentDescription = if (expanded) "收起" else "展开",
+        tint = tint,
+        modifier = modifier.graphicsLayer { rotationZ = rotation }
+    )
 }
