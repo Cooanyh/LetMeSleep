@@ -65,13 +65,19 @@
 - **P1-3 作息日程背景 & P1-4 误唤醒反馈细化**：扩展 `UserProfileContext` 结构化作息与 `ScheduleContextBuilder`（48h 最小摘要，防准备与通勤时长重复扣减）；`GuardFeedbackRepository` 支持 10 类细化反馈原因，新增 `FeedbackRuleSuggestionEngine`（可预览/采纳/拒绝/撤销，禁止静默自动修改）。
 - **P2-1 ~ P2-3 与 UI 精简**：新增隔离环境 `HistoricalSessionReplayer`（注入 `FakeClock`，不写库不调真实闹钟/DND）、`GuardHealthReportBuilder`、`AiQualityDashboardCalculator` 与可选用户自配 Token 单价；首页/简报/设置页补充对应入口并精简冗余灰字副标题。
 
-## 当前验证状态（本地无声）
+## 当前验证状态（本地单测 + 白天授权真机部分验收）
 - `testDebugUnitTest`：**25 套件 130 项测试全部通过**（0 失败，0 跳过）。
-- `assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk` SHA-256 = `E5C090FA8021CAD9BB374A042A6D629A23C617FE6EFE0751C82D7303451F3C46`。
+- `assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk` SHA-256 = `E5C090FA8021CAD9BB374A042A6D629A23C617FE6EFE0751C82D7303451F3C46`（已通过 `adb -P 5055 -s 10AE461CPJ0062Y install -r` 安装，设备端 `sha256sum` 完全一致）。
 - `lintDebug`：**0 错误，87 警告**（主要为既有 `GradleDependency` 54 与 `UseKtx` 18 等，无新增 error）。
-- 真机测试：本轮遵循无声开发约束，未执行任何安装、响铃、振动、DND、锁屏、重启或真实微信/QQ 测试。
+- **白天授权真机实测结果（2026-12-16 17:34–17:53，vivo V2309A `10AE461CPJ0062Y`）**：
+  - **#16a（`PASS`）**：Room `v2→v3` 非破坏性迁移成功（`PRAGMA user_version=3`，既有表记录完整保留并新增 `persistent_followups` 与 `(planId, revision)` 唯一索引），NLS `user 0` 在线。
+  - **#1 / #4 探针（`PARTIAL`）**：「10秒后测试闹钟 + 立即熄屏」与「真实勿扰下10秒响铃测试 + 立即熄屏」均成功触发 `Dozing -> Awake`、锁屏弹出 `RingingActivity`、`USAGE_ALARM` 播放与 `GAIN_TRANSIENT_EXCLUSIVE` 焦点，滑动停止后 `AlarmRingingService` 无残留；附带观察到若仅划掉 `RingingActivity` 未点击诊断页「停止/取消」，`probe-test` 规则仍保持激活直到点击「停止/取消」（待评估改进）。独立 60s 非勿扰、5m/30m 熄屏与 60m 真实勿扰尚未执行。
+  - **#14（`PASS`）**：`NAP|REAL|ACTIVE` 会话（`e392df96`）期间强杀进程（`PID 23717 -> 7925`），`17:47:34` 自动重排 `TRIGGER_WAKE_PLAN`，会话与 `WakePlan` / `alarm_execution_records` 无重复、无丢失。
+  - **#16b（`PASS`）**：同一活动会话期间执行 `adb install -r`（`PID 8901`），`17:48:05` 自动重排 `TRIGGER_WAKE_PLAN` 至 `18:16:37`，`ZenRule` 保持 `STATE_TRUE`，NLS 重连 `user 0`，无重复触发。
+  - **#17（`PASS`）**：`REAL|ACTIVE` 会话（`00d430a2`）期间执行 `disallow_listener`，`mZenMode` 立即由 `ZEN_MODE_IMPORTANT_INTERRUPTIONS` 退出为 `ZEN_MODE_OFF`，会话转 `DEGRADED`，`coverage_gaps` 写入断开记录并触发人工核验失效保护（已恢复监听权限并重新完成人工确认，设备已回退至健康待机与 `ZEN_MODE_OFF`）。
+  - **#20 / #21（`PARTIAL`）**：手动结束 `e392df96` 后 `mZenMode=ZEN_MODE_OFF`、`wake_plans=CANCELLED`、`alarm_execution_records=CANCELLED|计划已取消`；睡前检查（正确提示「仅休息期间采集通知」且零闹钟调度）、持续关注写入（测试后已清空）、值守健康报告展开与历史会话回放（12 项事件，`ZEN_MODE_OFF` 与零新建闹钟）已真机验证；「加入本次值守」入会话与分析中全清数据仍待测。
 
-## 下一步交接总结（待白天真机验收）
-> 1. 当前工作区已完成 Room `v3`（非破坏性 `MIGRATION_2_3`）、P0-1~P0-5 可靠性修复、P1-1~P1-4 与 P2-1~P2-3 功能及 UI 精简，`assembleDebug`、`testDebugUnitTest`（25 套件 130 项全通过）与 `lintDebug`（0 错误，87 警告）均已通过，APK SHA-256 为 `E5C090FA8021CAD9BB374A042A6D629A23C617FE6EFE0751C82D7303451F3C46`。
-> 2. 工作区保留既有的 `hs_err_pid60016.log`、`hs_err_pid62452.log`、`replay_pid62452.log` 未提交；请通过 `adb install -r` 安装调试包至 vivo V2309A (`10AE461CPJ0062Y`) 验证 `v2→v3` 迁移（`#16b`）。
-> 3. 按 `docs/qa/DEVICE_TEST_CHECKLIST.md` 在白天执行有声及真机验收（重点复测 `#1`/`#2` 真实 DND 与深熄屏、`#3`~`#10` DND/微信 QQ/改期取消、`#16b`~`#21` 迁移/进程恢复/8h 正式测试/P1-P2 功能）。
+## 后续真机待补测项
+> 1. 需真实发送新微信/QQ 样本验证 `v3` 在线分流、多事件并存、改期取消、断网/429 退避与满队列快车道（`#9`–`#13`）。
+> 2. 需完成 60s / 5m / 30m 完整定时响铃、60m 真实勿扰、手机重启（`#15`）、低电量（`#18`）与正式整夜 8 小时稳定性测试（`#19`）。
+> 3. 建议后续评估改进：仅划掉 `RingingActivity` 时是否同步关闭 `probe-test` 临时勿扰规则，避免用户未点诊断页「停止/取消」时留在测试勿扰状态。
