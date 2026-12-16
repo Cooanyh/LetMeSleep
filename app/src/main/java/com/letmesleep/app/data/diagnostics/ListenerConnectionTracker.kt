@@ -29,6 +29,9 @@ class ListenerConnectionTracker {
 
     fun setSamplingActive(active: Boolean) {
         _samplingActive.value = active
+        if (!active) {
+            _samples.value = emptyList()
+        }
     }
 
     fun addSampleIfSampling(item: NotificationSampleItem) {

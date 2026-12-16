@@ -20,6 +20,22 @@ enum class AppDndRuleStatus {
     ERROR
 }
 
+enum class DndCallAllowMode(
+    val label: String,
+    val shortLabel: String,
+    val description: String
+) {
+    ANYONE("允许全部来电", "全部放行", "值守勿扰期间不拦截任何来电呼入"),
+    CONTACTS("仅通讯录联系人", "仅通讯录", "仅放行已存入系统通讯录的联系人来电"),
+    STARRED("仅星标联系人", "仅星标", "仅放行系统通讯录中标记为星标/收藏的联系人"),
+    NONE("全部静音拦截", "全部拦截", "值守期间拦截所有来电（可配合重复来电放行）");
+
+    companion object {
+        fun fromName(raw: String?): DndCallAllowMode =
+            entries.firstOrNull { it.name == raw } ?: ANYONE
+    }
+}
+
 enum class AiProviderStatus {
     CONNECTED,
     NOT_CONFIGURED,

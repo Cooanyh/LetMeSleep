@@ -38,19 +38,18 @@ class WeChatNotificationParser : NotificationParser {
         val cleanedTitle = stripUnreadPrefix(rawTitle)
         val cleanedBody = stripWeChatBodyPrefixes(effectiveBody)
 
-        val isMiniProgram = WECHAT_MINI_PROGRAM_MARKERS.any {
-            cleanedTitle.contains(it) || cleanedBody.contains(it)
-        }
+        val isMiniProgram = WECHAT_MINI_PROGRAM_MARKERS.any { cleanedTitle.contains(it) } ||
+            cleanedBody.startsWith("[小程序]")
         val isOfficialAccount = !isMiniProgram && WECHAT_OFFICIAL_MARKERS.any {
-            cleanedTitle.contains(it) || cleanedBody.contains(it)
+            cleanedTitle.contains(it)
         }
 
-        // Detect group vs private: do not classify multi-unread private chat "[2条] 张三" as group
-        val isGroup = !isMiniProgram && !isOfficialAccount && (
-            snapshot.isGroupConversation ||
-                convTitle != null ||
-                (!isHiddenPlaceholder && hasLikelySenderPrefix(cleanedBody))
-            )
+        // Prioritize explicit group metadata (and narrow explicit group title suffix for ROMs dropping flag)
+        val hasGroupSignal = snapshot.isGroupConversation ||
+            convTitle != null ||
+            styleLast?.sender?.isNotBlank() == true ||
+            (GROUP_TITLE_HINT_REGEX.containsMatchIn(cleanedTitle) && !isHiddenPlaceholder && hasLikelySenderPrefix(cleanedBody))
+        val isGroup = !isMiniProgram && !isOfficialAccount && hasGroupSignal
 
         val (conversationType, conversationLabel) = when {
             isMiniProgram -> ConversationType.MINI_PROGRAM to (cleanedTitle.ifEmpty { "微信服务通知/小程序" })
@@ -96,7 +95,15 @@ class WeChatNotificationParser : NotificationParser {
 
         val convKey = "wechat:${conversationType.name}:${conversationLabel}"
         val senderKey = if (senderConfidence == IdentityConfidence.UNKNOWN) null else "wechat_name:$senderLabel"
-        val fingerprint = sha256("${snapshot.packageName}|${snapshot.notificationKey}|$convKey|$senderLabel|$finalContent|${snapshot.postedAtMillis / 2000}")
+        val effectiveTimestamp = styleLast?.timestampMillis ?: snapshot.postedAtMillis
+        val fingerprint = buildDedupFingerprint(
+            packageName = snapshot.packageName,
+            notificationKey = snapshot.notificationKey,
+            convKey = convKey,
+            senderLabel = senderLabel,
+            content = finalContent,
+            timestampMillis = effectiveTimestamp
+        )
 
         return ParsedNotification(
             sourceApp = SourceApp.WECHAT,
@@ -151,11 +158,10 @@ class QqNotificationParser : NotificationParser {
         val cleanedTitle = stripQqUnreadSuffix(stripUnreadPrefix(rawTitle))
         val cleanedBody = stripWeChatBodyPrefixes(effectiveBody)
 
-        val isMiniProgram = QQ_MINI_PROGRAM_MARKERS.any {
-            cleanedTitle.contains(it) || cleanedBody.contains(it)
-        }
+        val isMiniProgram = QQ_MINI_PROGRAM_MARKERS.any { cleanedTitle.contains(it) } ||
+            cleanedBody.startsWith("[小程序]")
         val isOfficialAccount = !isMiniProgram && QQ_OFFICIAL_MARKERS.any {
-            cleanedTitle.contains(it) || cleanedBody.contains(it)
+            cleanedTitle.contains(it)
         }
 
         val isGenericAppTitle = cleanedTitle.equals("QQ", ignoreCase = true) ||
@@ -174,8 +180,9 @@ class QqNotificationParser : NotificationParser {
         val isGroup = !isMiniProgram && !isOfficialAccount && !genericPrivateHasSender && (
             snapshot.isGroupConversation ||
                 convTitle != null ||
+                styleLast?.sender?.isNotBlank() == true ||
                 genericGroupMatch != null ||
-                (!isHiddenPlaceholder && hasLikelySenderPrefix(cleanedBody))
+                (GROUP_TITLE_HINT_REGEX.containsMatchIn(cleanedTitle) && !isHiddenPlaceholder && hasLikelySenderPrefix(cleanedBody))
             )
 
         val (conversationType, conversationLabel) = when {
@@ -234,7 +241,15 @@ class QqNotificationParser : NotificationParser {
 
         val convKey = "qq:${conversationType.name}:$conversationLabel"
         val senderKey = if (senderConfidence == IdentityConfidence.UNKNOWN) null else "qq_name:$senderLabel"
-        val fingerprint = sha256("${snapshot.packageName}|${snapshot.notificationKey}|$convKey|$senderLabel|$finalContent|${snapshot.postedAtMillis / 2000}")
+        val effectiveTimestamp = styleLast?.timestampMillis ?: snapshot.postedAtMillis
+        val fingerprint = buildDedupFingerprint(
+            packageName = snapshot.packageName,
+            notificationKey = snapshot.notificationKey,
+            convKey = convKey,
+            senderLabel = senderLabel,
+            content = finalContent,
+            timestampMillis = effectiveTimestamp
+        )
 
         return ParsedNotification(
             sourceApp = SourceApp.QQ,
@@ -283,7 +298,14 @@ class GenericNotificationParser : NotificationParser {
         }
         val convLabel = title.ifEmpty { snapshot.packageName }
         val convKey = "other:${snapshot.packageName}:$convLabel"
-        val fingerprint = sha256("${snapshot.packageName}|${snapshot.notificationKey}|$convKey|$body|${snapshot.postedAtMillis / 2000}")
+        val fingerprint = buildDedupFingerprint(
+            packageName = snapshot.packageName,
+            notificationKey = snapshot.notificationKey,
+            convKey = convKey,
+            senderLabel = "未知",
+            content = body,
+            timestampMillis = snapshot.postedAtMillis
+        )
 
         return ParsedNotification(
             sourceApp = SourceApp.fromPackage(snapshot.packageName),
@@ -368,6 +390,18 @@ private val NON_SENDER_PREFIXES = setOf(
     "通知", "温馨提示", "提示", "注意", "地点", "时间", "链接", "回复",
     "re", "fw", "fwd"
 )
+
+private val GROUP_TITLE_HINT_REGEX =
+    Regex("""(?:群|工作组|项目组|通知组|讨论组|委员会)(?:[（(][^()（）]{1,12}[)）])?$""")
+
+private fun buildDedupFingerprint(
+    packageName: String,
+    notificationKey: String,
+    convKey: String,
+    senderLabel: String,
+    content: String,
+    timestampMillis: Long
+): String = sha256("$packageName|$notificationKey|$convKey|$senderLabel|$content|$timestampMillis")
 
 private fun sha256(input: String): String {
     val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))

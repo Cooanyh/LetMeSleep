@@ -19,6 +19,12 @@ interface RestSessionDao {
     @Query("SELECT * FROM rest_sessions WHERE state IN ('STARTING', 'ACTIVE', 'DEGRADED', 'RECOVERING') ORDER BY startAtMillis DESC LIMIT 1")
     suspend fun getActiveSession(): RestSessionEntity?
 
+    @Query("SELECT * FROM rest_sessions WHERE state IN ('STARTING', 'ACTIVE', 'DEGRADED', 'RECOVERING', 'ENDING') ORDER BY startAtMillis DESC LIMIT 1")
+    suspend fun getNonTerminalSession(): RestSessionEntity?
+
+    @Query("UPDATE rest_sessions SET plannedEndAtMillis = :newEndMillis WHERE id = :sessionId AND state = 'ACTIVE'")
+    suspend fun updatePlannedEndIfActive(sessionId: String, newEndMillis: Long): Int
+
     @Query("SELECT * FROM rest_sessions ORDER BY startAtMillis DESC LIMIT 1")
     fun observeLatestSession(): Flow<RestSessionEntity?>
 
@@ -37,11 +43,19 @@ interface RestSessionDao {
     @Query("SELECT * FROM rest_sessions WHERE state IN ('COMPLETED', 'DEGRADED', 'FAILED') ORDER BY startAtMillis DESC LIMIT :limit")
     suspend fun getRecentEndedSessions(limit: Int = 20): List<RestSessionEntity>
 
-    @Query("DELETE FROM rest_sessions WHERE startAtMillis < :cutoffMillis AND state IN ('COMPLETED', 'FAILED')")
+    @Query("DELETE FROM rest_sessions WHERE startAtMillis < :cutoffMillis AND state IN ('COMPLETED', 'FAILED', 'DEGRADED', 'RECOVERING')")
     suspend fun deleteOlderThan(cutoffMillis: Long)
 
     @Query("DELETE FROM rest_sessions")
     suspend fun deleteAll()
+
+    @Query(
+        """
+        UPDATE rest_sessions SET aiRequestCount = aiRequestCount + 1
+        WHERE id = :sessionId AND aiRequestCount < :maxCalls
+        """
+    )
+    suspend fun tryReserveAiCallBudget(sessionId: String, maxCalls: Int): Int
 
     @Query(
         """
@@ -98,6 +112,9 @@ interface NotificationDao {
     @Query("SELECT * FROM conversations ORDER BY app, displayName")
     fun observeConversations(): Flow<List<ConversationEntity>>
 
+    @Query("SELECT * FROM conversations")
+    suspend fun getAllConversationsSync(): List<ConversationEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSenderAliasIfAbsent(alias: SenderAliasEntity): Long
 
@@ -128,6 +145,9 @@ interface NotificationDao {
     @Query("SELECT * FROM messages WHERE sessionId = :sessionId ORDER BY receivedAtMillis DESC")
     fun observeMessagesForSession(sessionId: String): Flow<List<MessageEntity>>
 
+    @Query("SELECT * FROM messages WHERE sessionId = :sessionId ORDER BY receivedAtMillis ASC")
+    suspend fun getMessagesForSessionSync(sessionId: String): List<MessageEntity>
+
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY receivedAtMillis DESC LIMIT 10")
     suspend fun getRecentMessagesForConversation(conversationId: String): List<MessageEntity>
 
@@ -151,6 +171,12 @@ interface NotificationDao {
 
     @Query("DELETE FROM notification_records WHERE postedAtMillis < :cutoffMillis")
     suspend fun deleteRecordsOlderThan(cutoffMillis: Long)
+
+    @Query("DELETE FROM sender_aliases WHERE id NOT IN (SELECT DISTINCT senderId FROM messages WHERE senderId IS NOT NULL) AND id NOT IN (SELECT DISTINCT scopeId FROM source_policies WHERE scopeType IN ('CONVERSATION_SENDER', 'CONFIRMED_CONTACT'))")
+    suspend fun deleteOrphanSenders()
+
+    @Query("DELETE FROM conversations WHERE id NOT IN (SELECT DISTINCT conversationId FROM messages) AND id NOT IN (SELECT DISTINCT conversationId FROM events) AND id NOT IN (SELECT DISTINCT conversationId FROM persistent_followups) AND id NOT IN (SELECT DISTINCT scopeId FROM source_policies WHERE scopeType = 'CONVERSATION')")
+    suspend fun deleteOrphanConversations()
 
     @Transaction
     suspend fun clearAllNotificationData() {
@@ -199,7 +225,7 @@ interface EventDao {
     @Upsert
     suspend fun upsertEvent(event: EventEntity)
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEvidence(evidence: EventEvidenceEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -216,6 +242,12 @@ interface EventDao {
 
     @Query("SELECT * FROM events WHERE id = :id")
     suspend fun getEventById(id: String): EventEntity?
+
+    @Query("UPDATE events SET status = :status, updatedAtMillis = :updatedAtMillis WHERE id = :eventId")
+    suspend fun updateEventStatus(eventId: String, status: String, updatedAtMillis: Long)
+
+    @Query("SELECT * FROM event_evidences WHERE eventId IN (:eventIds)")
+    suspend fun getEvidencesForEvents(eventIds: List<String>): List<EventEvidenceEntity>
 
     @Query("SELECT m.* FROM messages m INNER JOIN event_evidences ee ON m.id = ee.messageId WHERE ee.eventId = :eventId ORDER BY m.receivedAtMillis ASC")
     suspend fun getEvidenceMessagesForEvent(eventId: String): List<MessageEntity>
@@ -271,7 +303,7 @@ interface WakePlanDao {
     @Query("SELECT * FROM wake_plans WHERE id = :id")
     suspend fun getPlanById(id: String): WakePlanEntity?
 
-    @Query("SELECT * FROM wake_plans WHERE eventId = :eventId AND state IN ('PENDING', 'SCHEDULED')")
+    @Query("SELECT * FROM wake_plans WHERE eventId = :eventId AND state IN ('PENDING', 'SCHEDULED', 'FIRING')")
     suspend fun getActivePlansForEvent(eventId: String): List<WakePlanEntity>
 
     @Query("SELECT * FROM wake_plans WHERE sessionId = :sessionId AND state IN ('PENDING', 'SCHEDULED')")
@@ -282,6 +314,18 @@ interface WakePlanDao {
 
     @Query("UPDATE wake_plans SET state = 'FIRING' WHERE id = :planId AND revision = :expectedRevision AND state = 'SCHEDULED'")
     suspend fun claimPlanForFiring(planId: String, expectedRevision: Int): Int
+
+    @Query("UPDATE wake_plans SET state = 'SCHEDULED' WHERE id = :planId AND revision = :expectedRevision AND state = 'PENDING'")
+    suspend fun markPlanScheduledIfPending(planId: String, expectedRevision: Int): Int
+
+    @Query("UPDATE wake_plans SET state = 'FAILED' WHERE id = :planId AND revision = :expectedRevision AND state = 'PENDING'")
+    suspend fun markPlanFailedIfPending(planId: String, expectedRevision: Int): Int
+
+    @Query("UPDATE wake_plans SET state = 'CANCELLED' WHERE id = :planId AND state IN ('PENDING', 'SCHEDULED', 'FIRING')")
+    suspend fun markPlanCancelledIfActive(planId: String): Int
+
+    @Query("UPDATE wake_plans SET state = 'EXPIRED' WHERE id = :planId AND state IN ('PENDING', 'SCHEDULED', 'FIRING')")
+    suspend fun markPlanExpiredIfActive(planId: String): Int
 
     @Query("SELECT EXISTS(SELECT 1 FROM outbox_operations WHERE state = 'PENDING' AND operation = :operation AND (payload = :planId OR payload LIKE :planPrefix))")
     suspend fun hasPendingOutboxForPlan(planId: String, operation: String, planPrefix: String): Boolean
@@ -295,8 +339,17 @@ interface WakePlanDao {
     @Query("SELECT * FROM wake_plans WHERE sessionId = :sessionId ORDER BY targetAtMillis ASC")
     fun observePlansForSession(sessionId: String): Flow<List<WakePlanEntity>>
 
+    @Query("SELECT * FROM wake_plans WHERE sessionId = :sessionId ORDER BY targetAtMillis ASC")
+    suspend fun getPlansForSessionSync(sessionId: String): List<WakePlanEntity>
+
     @Query("SELECT * FROM outbox_operations WHERE state = 'PENDING' ORDER BY createdAtMillis ASC")
     suspend fun getPendingOutbox(): List<OutboxOperationEntity>
+
+    @Query("DELETE FROM wake_plans WHERE targetAtMillis < :cutoffMillis AND state IN ('ACKNOWLEDGED', 'CANCELLED', 'EXPIRED', 'FAILED')")
+    suspend fun deleteExpiredOrTerminalPlans(cutoffMillis: Long)
+
+    @Query("DELETE FROM outbox_operations WHERE createdAtMillis < :cutoffMillis AND state IN ('DONE', 'FAILED')")
+    suspend fun deleteCompletedOutbox(cutoffMillis: Long)
 
     @Query("DELETE FROM wake_plans")
     suspend fun deleteAllPlans()
@@ -313,14 +366,23 @@ interface CoverageGapDao {
     @Query("SELECT * FROM coverage_gaps ORDER BY startAtMillis DESC LIMIT 50")
     fun observeRecent(): Flow<List<CoverageGapEntity>>
 
+    @Query("SELECT * FROM coverage_gaps WHERE endAtMillis IS NULL ORDER BY startAtMillis DESC LIMIT 50")
+    fun observeUnresolved(): Flow<List<CoverageGapEntity>>
+
     @Query("SELECT * FROM coverage_gaps WHERE sessionId = :sessionId ORDER BY startAtMillis DESC")
     fun observeForSession(sessionId: String): Flow<List<CoverageGapEntity>>
+
+    @Query("SELECT * FROM coverage_gaps WHERE sessionId = :sessionId ORDER BY startAtMillis ASC")
+    suspend fun getForSessionSync(sessionId: String): List<CoverageGapEntity>
 
     @Query("SELECT COUNT(*) FROM coverage_gaps WHERE startAtMillis >= :sinceMillis")
     suspend fun countGapsSince(sinceMillis: Long): Int
 
     @Query("UPDATE coverage_gaps SET endAtMillis = :endAtMillis WHERE endAtMillis IS NULL")
     suspend fun closeOpenGaps(endAtMillis: Long)
+
+    @Query("DELETE FROM coverage_gaps WHERE startAtMillis < :cutoffMillis")
+    suspend fun deleteOlderThan(cutoffMillis: Long)
 
     @Query("DELETE FROM coverage_gaps")
     suspend fun deleteAll()
@@ -381,6 +443,9 @@ interface AnalysisTaskDao {
     @Query("SELECT COUNT(*) FROM analysis_tasks WHERE sessionId = :sessionId AND state IN ('PENDING', 'RUNNING')")
     fun observePendingCountForSession(sessionId: String): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM analysis_tasks WHERE sessionId = :sessionId AND state IN ('PENDING', 'RUNNING', 'FAILED', 'EXPIRED')")
+    suspend fun countIncompleteTasksForSession(sessionId: String): Int
+
     @Query("SELECT COUNT(*) FROM analysis_tasks WHERE sessionId = :sessionId AND state = 'FAILED'")
     fun observeFailedCountForSession(sessionId: String): Flow<Int>
 
@@ -423,6 +488,9 @@ interface PersistentFollowUpDao {
     @Query("DELETE FROM persistent_followups WHERE id = :id")
     suspend fun deleteById(id: String)
 
+    @Query("DELETE FROM persistent_followups WHERE updatedAtMillis < :cutoffMillis AND status IN ('COMPLETED', 'CANCELLED', 'EXPIRED')")
+    suspend fun deleteTerminalOlderThan(cutoffMillis: Long)
+
     @Query("DELETE FROM persistent_followups")
     suspend fun deleteAll()
 }
@@ -441,6 +509,9 @@ interface AlarmExecutionDao {
     @Query("SELECT * FROM alarm_execution_records WHERE sessionId = :sessionId ORDER BY createdAtMillis DESC")
     fun observeForSession(sessionId: String): Flow<List<AlarmExecutionRecordEntity>>
 
+    @Query("SELECT * FROM alarm_execution_records WHERE sessionId = :sessionId ORDER BY createdAtMillis ASC")
+    suspend fun getForSessionSync(sessionId: String): List<AlarmExecutionRecordEntity>
+
     @Query("SELECT * FROM alarm_execution_records ORDER BY createdAtMillis DESC LIMIT :limit")
     fun observeRecent(limit: Int = 50): Flow<List<AlarmExecutionRecordEntity>>
 
@@ -455,4 +526,97 @@ interface AlarmExecutionDao {
 
     @Query("DELETE FROM alarm_execution_records")
     suspend fun deleteAll()
+}
+
+@Dao
+interface BriefingDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertIssue(issue: BriefingIssueEntity)
+
+    @Query("SELECT * FROM briefing_issues WHERE sessionId = :sessionId LIMIT 1")
+    suspend fun getIssueBySessionId(sessionId: String): BriefingIssueEntity?
+
+    @Query("SELECT * FROM briefing_issues WHERE sessionId = :sessionId LIMIT 1")
+    fun observeIssueBySessionId(sessionId: String): Flow<BriefingIssueEntity?>
+
+    @Query("SELECT * FROM briefing_issues ORDER BY restEndAtMillis DESC")
+    fun observeAllIssues(): Flow<List<BriefingIssueEntity>>
+
+    @Query("SELECT * FROM briefing_issues ORDER BY restEndAtMillis DESC")
+    suspend fun getAllIssuesSync(): List<BriefingIssueEntity>
+
+    @Query("SELECT * FROM briefing_issues ORDER BY restEndAtMillis DESC LIMIT 1")
+    fun observeLatestIssue(): Flow<BriefingIssueEntity?>
+
+    @Query("SELECT * FROM briefing_issues ORDER BY restEndAtMillis DESC LIMIT 1")
+    suspend fun getLatestIssueSync(): BriefingIssueEntity?
+
+    @Query("SELECT * FROM briefing_issues WHERE publicationDateIso = :dateIso ORDER BY restEndAtMillis DESC LIMIT 1")
+    suspend fun getLatestIssueForDate(dateIso: String): BriefingIssueEntity?
+
+    @Query("SELECT * FROM briefing_issues WHERE autoPresentedAtMillis IS NULL ORDER BY restEndAtMillis DESC LIMIT 1")
+    suspend fun getLatestUnpresentedIssue(): BriefingIssueEntity?
+
+    @Query("SELECT MAX(issueNumber) FROM briefing_issues")
+    suspend fun getMaxIssueNumber(): Int?
+
+    @Query("UPDATE briefing_issues SET isBookmarked = :bookmarked, updatedAtMillis = :updatedAtMillis WHERE sessionId = :sessionId")
+    suspend fun updateIssueBookmarked(sessionId: String, bookmarked: Boolean, updatedAtMillis: Long)
+
+    @Query("UPDATE briefing_issues SET isRead = :isRead, updatedAtMillis = :updatedAtMillis WHERE sessionId = :sessionId")
+    suspend fun updateIssueRead(sessionId: String, isRead: Boolean, updatedAtMillis: Long)
+
+    @Query("UPDATE briefing_issues SET autoPresentedAtMillis = :presentedAtMillis WHERE sessionId = :sessionId AND autoPresentedAtMillis IS NULL")
+    suspend fun markAutoPresented(sessionId: String, presentedAtMillis: Long)
+
+    @Query("UPDATE briefing_issues SET scrollAnchorIndex = :anchorIndex WHERE sessionId = :sessionId")
+    suspend fun updateScrollAnchor(sessionId: String, anchorIndex: Int)
+
+    @Query("DELETE FROM briefing_issues WHERE sessionId = :sessionId")
+    suspend fun deleteIssueBySessionId(sessionId: String)
+
+    @Query("DELETE FROM briefing_issues WHERE restEndAtMillis < :cutoffMillis")
+    suspend fun deleteIssuesOlderThan(cutoffMillis: Long)
+
+    @Query("DELETE FROM briefing_issues")
+    suspend fun deleteAllIssues()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBookmark(bookmark: BriefingBookmarkEntity)
+
+    @Query("SELECT * FROM briefing_bookmarks WHERE sessionId = :sessionId")
+    fun observeBookmarksForSession(sessionId: String): Flow<List<BriefingBookmarkEntity>>
+
+    @Query("SELECT * FROM briefing_bookmarks WHERE isBookmarked = 1 ORDER BY updatedAtMillis DESC")
+    fun observeAllBookmarkedArticles(): Flow<List<BriefingBookmarkEntity>>
+
+    @Query("SELECT * FROM briefing_bookmarks WHERE id = :id LIMIT 1")
+    suspend fun getBookmarkById(id: String): BriefingBookmarkEntity?
+
+    @Query("DELETE FROM briefing_bookmarks WHERE sessionId = :sessionId")
+    suspend fun deleteBookmarksForSession(sessionId: String)
+
+    @Query("DELETE FROM briefing_bookmarks WHERE updatedAtMillis < :cutoffMillis AND isBookmarked = 0")
+    suspend fun deleteBookmarksOlderThan(cutoffMillis: Long)
+
+    @Query("DELETE FROM briefing_bookmarks")
+    suspend fun deleteAllBookmarks()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTask(task: BriefingGenerationTaskEntity)
+
+    @Query("SELECT * FROM briefing_generation_tasks WHERE sessionId = :sessionId LIMIT 1")
+    suspend fun getTaskBySessionId(sessionId: String): BriefingGenerationTaskEntity?
+
+    @Query("SELECT * FROM briefing_generation_tasks WHERE state IN ('QUEUED', 'LOCAL_DONE', 'AI_RUNNING') ORDER BY createdAtMillis ASC")
+    suspend fun getRecoverableTasks(): List<BriefingGenerationTaskEntity>
+
+    @Query("DELETE FROM briefing_generation_tasks WHERE sessionId = :sessionId")
+    suspend fun deleteTaskBySessionId(sessionId: String)
+
+    @Query("DELETE FROM briefing_generation_tasks WHERE updatedAtMillis < :cutoffMillis")
+    suspend fun deleteTasksOlderThan(cutoffMillis: Long)
+
+    @Query("DELETE FROM briefing_generation_tasks")
+    suspend fun deleteAllTasks()
 }

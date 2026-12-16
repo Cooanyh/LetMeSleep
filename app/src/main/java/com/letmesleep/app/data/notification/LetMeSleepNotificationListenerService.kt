@@ -8,6 +8,7 @@ import com.letmesleep.app.LetMeSleepApp
 import com.letmesleep.app.domain.model.MessagingStyleLine
 import com.letmesleep.app.domain.model.NotificationSampleItem
 import com.letmesleep.app.domain.model.NotificationSnapshot
+import com.letmesleep.app.domain.security.SensitiveTextRedactor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -61,13 +62,17 @@ class LetMeSleepNotificationListenerService : NotificationListenerService() {
                 "com.tencent.mobileqq", "com.tencent.tim" -> "QQ"
                 else -> snapshot.packageName
             }
+            val redactedTitle = SensitiveTextRedactor.redact(title)
+            val safeTitle = if (redactedTitle.length > 40) redactedTitle.take(40) + "…" else redactedTitle
+            val redactedText = SensitiveTextRedactor.redact(text)
+            val safePreview = if (redactedText.length > 60) redactedText.take(60) + "…" else redactedText
             container.listenerConnectionTracker.addSampleIfSampling(
                 NotificationSampleItem(
                     id = "${snapshot.notificationKey}_${snapshot.postedAtMillis}",
                     packageName = snapshot.packageName,
                     appLabel = appLabel,
-                    title = title.ifEmpty { "未知标题" },
-                    textPreview = text.ifEmpty { "(正文不可见或被折叠)" },
+                    title = safeTitle.ifEmpty { "未知标题" },
+                    textPreview = safePreview.ifEmpty { "(正文不可见或被折叠)" },
                     postedAtMillis = snapshot.postedAtMillis,
                     visibilityLabel = visibility
                 )

@@ -330,3 +330,72 @@ data class PersistentFollowUpEntity(
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 )
+
+@Entity(
+    tableName = "briefing_issues",
+    indices = [
+        Index(value = ["issueNumber"], unique = true),
+        Index(value = ["publicationDateIso", "restEndAtMillis"]),
+        Index(value = ["yearMonth", "restEndAtMillis"]),
+        Index(value = ["restEndAtMillis"]),
+        Index(value = ["isBookmarked", "restEndAtMillis"])
+    ]
+)
+data class BriefingIssueEntity(
+    @PrimaryKey val sessionId: String,
+    val issueNumber: Int,
+    val publicationDateIso: String, // yyyy-MM-dd
+    val yearMonth: String, // yyyy-MM
+    val restMode: String, // NIGHT | NAP
+    val editionLabel: String,
+    val greetingText: String,
+    val restStartAtMillis: Long,
+    val restEndAtMillis: Long,
+    val generatedAtMillis: Long,
+    val generationState: String, // PENDING | LOCAL_READY | AI_GENERATING | AI_READY | LOCAL_FALLBACK | FAILED
+    val generationSource: String, // LOCAL | AI | LOCAL_FALLBACK
+    val contentEncrypted: String,
+    val isBookmarked: Boolean = false,
+    val isRead: Boolean = false,
+    val autoPresentedAtMillis: Long? = null,
+    val scrollAnchorIndex: Int = 0,
+    val generationRevision: Int = 1,
+    val lastError: String? = null,
+    val updatedAtMillis: Long
+)
+
+@Entity(
+    tableName = "briefing_bookmarks",
+    indices = [
+        Index(value = ["sessionId"]),
+        Index(value = ["isBookmarked", "updatedAtMillis"])
+    ]
+)
+data class BriefingBookmarkEntity(
+    @PrimaryKey val id: String, // "$sessionId:$articleId"
+    val sessionId: String,
+    val articleId: String,
+    val articleTitleEncrypted: String,
+    val category: String,
+    val isBookmarked: Boolean = false,
+    val isRead: Boolean = false,
+    val isHandled: Boolean = false,
+    val updatedAtMillis: Long
+)
+
+@Entity(
+    tableName = "briefing_generation_tasks",
+    indices = [
+        Index(value = ["state", "updatedAtMillis"])
+    ]
+)
+data class BriefingGenerationTaskEntity(
+    @PrimaryKey val sessionId: String,
+    val state: String, // QUEUED | LOCAL_DONE | AI_RUNNING | COMPLETED | FAILED | DELETED
+    val generationRevision: Int = 1,
+    val allowAiRetry: Boolean = true,
+    val attempts: Int = 0,
+    val lastError: String? = null,
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long
+)

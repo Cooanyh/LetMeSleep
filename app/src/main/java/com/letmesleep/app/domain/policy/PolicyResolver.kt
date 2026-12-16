@@ -80,7 +80,7 @@ class PolicyResolver {
             val matched = modeSpecific ?: genericMode
             if (matched != null) {
                 if (isBlockedUnknownPersonalSilence(source, matched)) {
-                    trace.add("安全拦截: 未知发信人身份禁止命中个人级 NEVER_WAKE (${matched.scopeType.name}:${matched.scopeId})")
+                    trace.add("安全拦截: 发信人身份未由用户确认 (${source.senderConfidence.name})，禁止命中个人级 NEVER_WAKE (${matched.scopeType.name}:${matched.scopeId})")
                     continue
                 }
                 trace.add("命中规则: ${matched.scopeType.name}[${matched.scopeId}] (${matched.mode.name}) -> ${matched.strategy.name}")
@@ -131,7 +131,7 @@ class PolicyResolver {
             rule.scopeType == PolicyScopeType.CONFIRMED_CONTACT
         return isPersonalScope &&
             rule.strategy == PolicyStrategy.NEVER_WAKE &&
-            source.senderConfidence == IdentityConfidence.UNKNOWN
+            (!source.senderUserConfirmed || source.senderConfidence != IdentityConfidence.CONFIRMED)
     }
 
     companion object {

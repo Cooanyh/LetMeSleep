@@ -12,6 +12,12 @@ import javax.crypto.spec.GCMParameterSpec
 interface TextCipher {
     fun encrypt(plainText: String): String
     fun decrypt(cipherText: String): String?
+
+    fun encryptResult(plainText: String): Result<String> = runCatching { encrypt(plainText) }
+
+    fun decryptResult(cipherText: String): Result<String> =
+        decrypt(cipherText)?.let { Result.success(it) }
+            ?: Result.failure(IllegalStateException("密钥不可用或密文损坏"))
 }
 
 class LocalCipher(
@@ -23,7 +29,11 @@ class LocalCipher(
     private val keyLock = Any()
 
     override fun encrypt(plainText: String): String {
-        if (plainText.isEmpty()) return ""
+        return encryptResult(plainText).getOrDefault("")
+    }
+
+    override fun encryptResult(plainText: String): Result<String> {
+        if (plainText.isEmpty()) return Result.success("")
         return runCatching {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
@@ -32,27 +42,32 @@ class LocalCipher(
             val ivB64 = Base64.encodeToString(iv, Base64.NO_WRAP)
             val dataB64 = Base64.encodeToString(encrypted, Base64.NO_WRAP)
             "$PREFIX$ivB64:$dataB64"
-        }.getOrElse {
-            // Never log plaintext or key material; fallback to empty marker on Keystore failure
-            ""
         }
     }
 
     override fun decrypt(cipherText: String): String? {
-        if (cipherText.isEmpty()) return ""
-        if (!cipherText.startsWith(PREFIX)) return null
+        return decryptResult(cipherText).getOrNull()
+    }
+
+    override fun decryptResult(cipherText: String): Result<String> {
+        if (cipherText.isEmpty()) return Result.success("")
+        if (!cipherText.startsWith(PREFIX)) {
+            return Result.failure(IllegalArgumentException("未知密文格式"))
+        }
         val payload = cipherText.removePrefix(PREFIX)
         val parts = payload.split(':', limit = 2)
-        if (parts.size != 2) return null
+        if (parts.size != 2) {
+            return Result.failure(IllegalArgumentException("密文载荷不完整"))
+        }
 
         return runCatching {
             val iv = Base64.decode(parts[0], Base64.NO_WRAP)
             val encrypted = Base64.decode(parts[1], Base64.NO_WRAP)
-            val key = getExistingKey() ?: return null
+            val key = getExistingKey() ?: error("Keystore 密钥不存在或已失效")
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(encrypted), Charsets.UTF_8)
-        }.getOrNull()
+        }
     }
 
     private fun getExistingKey(): SecretKey? {
