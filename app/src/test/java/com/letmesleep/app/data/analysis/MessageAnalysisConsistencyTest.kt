@@ -1,6 +1,11 @@
 package com.letmesleep.app.data.analysis
 
+import com.letmesleep.app.data.alarm.OutboxProcessor
+import com.letmesleep.app.data.alarm.ScheduleResult
+import com.letmesleep.app.data.alarm.WakeScheduler
 import com.letmesleep.app.data.db.ConversationEntity
+import com.letmesleep.app.data.db.CoverageGapDao
+import com.letmesleep.app.data.db.CoverageGapEntity
 import com.letmesleep.app.data.db.DecisionLogEntity
 import com.letmesleep.app.data.db.EventDao
 import com.letmesleep.app.data.db.EventEntity
@@ -8,12 +13,18 @@ import com.letmesleep.app.data.db.EventEvidenceEntity
 import com.letmesleep.app.data.db.MessageEntity
 import com.letmesleep.app.data.db.NotificationDao
 import com.letmesleep.app.data.db.NotificationRecordEntity
+import com.letmesleep.app.data.db.OutboxOperationEntity
 import com.letmesleep.app.data.db.RestSessionDao
 import com.letmesleep.app.data.db.RestSessionEntity
 import com.letmesleep.app.data.db.SenderAliasEntity
 import com.letmesleep.app.data.db.SourcePolicyDao
 import com.letmesleep.app.data.db.SourcePolicyEntity
+import com.letmesleep.app.data.db.WakePlanDao
+import com.letmesleep.app.data.db.WakePlanEntity
+import com.letmesleep.app.data.dnd.DndController
+import com.letmesleep.app.data.dnd.DndResult
 import com.letmesleep.app.data.security.TextCipher
+import com.letmesleep.app.data.session.RestSessionManager
 import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.domain.analysis.AiCallResult
 import com.letmesleep.app.domain.analysis.AiDecisionResponse
@@ -24,9 +35,12 @@ import com.letmesleep.app.domain.analysis.EventRisk
 import com.letmesleep.app.domain.analysis.EventStatus
 import com.letmesleep.app.domain.analysis.EventUrgency
 import com.letmesleep.app.domain.analysis.TriState
+import com.letmesleep.app.domain.model.AppDndRuleStatus
 import com.letmesleep.app.domain.policy.PolicyResolver
 import com.letmesleep.app.domain.scheduling.WakeAction
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -57,6 +71,7 @@ class MessageAnalysisConsistencyTest {
         override suspend fun updateConversationType(conversationId: String, type: String, confidence: String) = Unit
         override suspend fun getConversationById(id: String) = conversations[id]
         override fun observeConversations(): Flow<List<ConversationEntity>> = flowOf(conversations.values.toList())
+        override suspend fun getAllConversationsSync(): List<ConversationEntity> = conversations.values.toList()
         override suspend fun insertSenderAliasIfAbsent(alias: SenderAliasEntity) = 1L
         override suspend fun findSenderAlias(conversationId: String, senderKey: String) = null
         override suspend fun getSenderAliasById(id: String) = null
@@ -67,6 +82,7 @@ class MessageAnalysisConsistencyTest {
         override suspend fun getMessageById(id: String) = messages[id]
         override fun observeRecentMessages(): Flow<List<MessageEntity>> = flowOf(messages.values.toList())
         override fun observeMessagesForSession(sessionId: String): Flow<List<MessageEntity>> = flowOf(messages.values.filter { it.sessionId == sessionId })
+        override suspend fun getMessagesForSessionSync(sessionId: String): List<MessageEntity> = messages.values.filter { it.sessionId == sessionId }
         override suspend fun getRecentMessagesForConversation(conversationId: String) = messages.values.filter { it.conversationId == conversationId }
         override suspend fun getRecentMessagesForConversationSince(conversationId: String, sinceMillis: Long) =
             messages.values.filter { it.conversationId == conversationId && it.receivedAtMillis >= sinceMillis }
@@ -81,6 +97,8 @@ class MessageAnalysisConsistencyTest {
         override suspend fun deleteAllMessages() { messages.clear() }
         override suspend fun deleteAllRecords() = Unit
         override suspend fun deleteAllSenders() = Unit
+        override suspend fun deleteOrphanSenders() = Unit
+        override suspend fun deleteOrphanConversations() = Unit
         override suspend fun deleteAllConversations() { conversations.clear() }
     }
 
@@ -89,6 +107,16 @@ class MessageAnalysisConsistencyTest {
         override fun observeActiveSession(): Flow<RestSessionEntity?> = flowOf(session)
         override suspend fun getActiveSession(): RestSessionEntity? =
             session?.takeIf { it.state in setOf("STARTING", "ACTIVE", "DEGRADED", "RECOVERING") }
+        override suspend fun getNonTerminalSession(): RestSessionEntity? =
+            session?.takeIf { it.state in setOf("STARTING", "ACTIVE", "DEGRADED", "RECOVERING", "ENDING") }
+        override suspend fun updatePlannedEndIfActive(sessionId: String, newEndMillis: Long): Int {
+            val s = session ?: return 0
+            if (s.id == sessionId && s.state == "ACTIVE") {
+                session = s.copy(plannedEndAtMillis = newEndMillis)
+                return 1
+            }
+            return 0
+        }
         override fun observeLatestSession(): Flow<RestSessionEntity?> = flowOf(session)
         override fun observeRecentSessions(limit: Int): Flow<List<RestSessionEntity>> = flowOf(listOfNotNull(session))
         override suspend fun getById(id: String): RestSessionEntity? = session?.takeIf { it.id == id }
@@ -97,7 +125,18 @@ class MessageAnalysisConsistencyTest {
         override suspend fun getRecentEndedSessions(limit: Int): List<RestSessionEntity> = emptyList()
         override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
         override suspend fun deleteAll() { session = null }
-        override suspend fun recordAiCallOutcome(sessionId: String, requests: Int, successes: Int, failures: Int, timeouts: Int, retries: Int, fallbacks: Int, promptTokens: Int?, completionTokens: Int?, totalTokens: Int?) = Unit
+        override suspend fun tryReserveAiCallBudget(sessionId: String, maxCalls: Int): Int {
+            val s = session ?: return 0
+            if (s.id != sessionId || s.aiRequestCount >= maxCalls) return 0
+            session = s.copy(aiRequestCount = s.aiRequestCount + 1)
+            return 1
+        }
+        override suspend fun recordAiCallOutcome(sessionId: String, requests: Int, successes: Int, failures: Int, timeouts: Int, retries: Int, fallbacks: Int, promptTokens: Int?, completionTokens: Int?, totalTokens: Int?) {
+            val s = session ?: return
+            if (s.id == sessionId) {
+                session = s.copy(aiRequestCount = s.aiRequestCount + requests)
+            }
+        }
     }
 
     private class InMemorySourcePolicyDao : SourcePolicyDao {
@@ -123,6 +162,8 @@ class MessageAnalysisConsistencyTest {
         override suspend fun findActiveEventsForSessionConversation(sessionId: String, conversationId: String) =
             events.values.filter { it.sessionId == sessionId && it.conversationId == conversationId && it.status in setOf("OPEN", "UPDATED") }
         override suspend fun getEventById(id: String) = events[id]
+        override suspend fun updateEventStatus(eventId: String, status: String, updatedAtMillis: Long) = Unit
+        override suspend fun getEvidencesForEvents(eventIds: List<String>) = evidences.filter { it.eventId in eventIds }
         override suspend fun getEvidenceMessagesForEvent(eventId: String) = emptyList<MessageEntity>()
         override fun observeEventsForSession(sessionId: String): Flow<List<EventEntity>> = flowOf(events.values.toList())
         override suspend fun getEventsForSessionSync(sessionId: String): List<EventEntity> = events.values.filter { it.sessionId == sessionId }
@@ -636,5 +677,277 @@ class MessageAnalysisConsistencyTest {
         pipeline.processNewMessage("m1")
         assertEquals("UPDATED", eventDao.events["ev-high"]?.status)
         assertTrue(eventDao.logs.last().action.startsWith("SHADOW_"))
+    }
+
+    private class LocalWakePlanDao : WakePlanDao {
+        val plans = linkedMapOf<String, WakePlanEntity>()
+        val outbox = linkedMapOf<String, OutboxOperationEntity>()
+        override suspend fun upsertPlan(plan: WakePlanEntity) { plans[plan.id] = plan }
+        override suspend fun upsertOutbox(op: OutboxOperationEntity) { outbox[op.id] = op }
+        override suspend fun getPlanById(id: String) = plans[id]
+        override suspend fun getActivePlansForEvent(eventId: String) =
+            plans.values.filter { it.eventId == eventId && it.state in setOf("PENDING", "SCHEDULED", "FIRING") }
+        override suspend fun getActivePlansForSession(sessionId: String) =
+            plans.values.filter { it.sessionId == sessionId && it.state in setOf("PENDING", "SCHEDULED") }
+        override suspend fun getFiringPlansForSession(sessionId: String) =
+            plans.values.filter { it.sessionId == sessionId && it.state == "FIRING" }
+        override suspend fun claimPlanForFiring(planId: String, expectedRevision: Int) = 0
+        override suspend fun markPlanScheduledIfPending(planId: String, expectedRevision: Int): Int {
+            val p = plans[planId] ?: return 0
+            if (p.revision == expectedRevision && p.state == "PENDING") { plans[planId] = p.copy(state = "SCHEDULED"); return 1 }
+            return 0
+        }
+        override suspend fun markPlanFailedIfPending(planId: String, expectedRevision: Int): Int {
+            val p = plans[planId] ?: return 0
+            if (p.revision == expectedRevision && p.state == "PENDING") { plans[planId] = p.copy(state = "FAILED"); return 1 }
+            return 0
+        }
+        override suspend fun markPlanCancelledIfActive(planId: String): Int {
+            val p = plans[planId] ?: return 0
+            if (p.state in setOf("PENDING", "SCHEDULED", "FIRING")) { plans[planId] = p.copy(state = "CANCELLED"); return 1 }
+            return 0
+        }
+        override suspend fun markPlanExpiredIfActive(planId: String): Int {
+            val p = plans[planId] ?: return 0
+            if (p.state in setOf("PENDING", "SCHEDULED", "FIRING")) { plans[planId] = p.copy(state = "EXPIRED"); return 1 }
+            return 0
+        }
+        override suspend fun hasPendingOutboxForPlan(planId: String, operation: String, planPrefix: String) = false
+        override fun observePendingOutboxCount() = flowOf(0)
+        override fun observeActivePlans() = flowOf(plans.values.toList())
+        override fun observePlansForSession(sessionId: String) = flowOf(plans.values.toList())
+        override suspend fun getPlansForSessionSync(sessionId: String) = plans.values.toList()
+        override suspend fun getPendingOutbox() = outbox.values.filter { it.state == "PENDING" }
+        override suspend fun deleteExpiredOrTerminalPlans(cutoffMillis: Long) = Unit
+        override suspend fun deleteCompletedOutbox(cutoffMillis: Long) = Unit
+        override suspend fun deleteAllPlans() { plans.clear() }
+        override suspend fun deleteAllOutbox() { outbox.clear() }
+    }
+
+    private class LocalCoverageGapDao : CoverageGapDao {
+        override suspend fun insert(gap: CoverageGapEntity) = Unit
+        override fun observeRecent() = flowOf(emptyList<CoverageGapEntity>())
+        override fun observeUnresolved() = flowOf(emptyList<CoverageGapEntity>())
+        override fun observeForSession(sessionId: String) = flowOf(emptyList<CoverageGapEntity>())
+        override suspend fun getForSessionSync(sessionId: String) = emptyList<CoverageGapEntity>()
+        override suspend fun countGapsSince(sinceMillis: Long) = 0
+        override suspend fun closeOpenGaps(endAtMillis: Long) = Unit
+        override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
+        override suspend fun deleteAll() = Unit
+    }
+
+    private class LocalNoopDndController : DndController {
+        private val statusFlow = MutableStateFlow(AppDndRuleStatus.DISABLED)
+        override val ruleStatus: StateFlow<AppDndRuleStatus> = statusFlow
+        override suspend fun enableOwnRule(sessionId: String) = DndResult.Success("rule-$sessionId")
+        override suspend fun disableOwnRule() = DndResult.Success("rule-disabled")
+        override fun inspectStatus() = statusFlow.value
+    }
+
+    @Test
+    fun `ambiguous cancel in REAL mode preserves high-risk event deadline and scheduled WakePlan`() = runTest {
+        val notifDao = InMemoryNotificationDao()
+        val sessionDao = InMemoryRestSessionDao(baseSession(guardMode = "REAL"))
+        val policyDao = InMemorySourcePolicyDao()
+        val eventDao = InMemoryEventDao()
+        val wakePlanDao = LocalWakePlanDao()
+        val deadlineIso = OffsetDateTime.now(ZoneOffset.UTC).plusHours(5).toString()
+        val wakeTarget = System.currentTimeMillis() + 4 * 3600_000L
+
+        eventDao.events["ev-high"] = EventEntity(
+            id = "ev-high",
+            sessionId = "s1",
+            conversationId = "conv-1",
+            title = "课程群 · 紧急值班",
+            status = "OPEN",
+            risk = "HIGH",
+            urgency = "TIME_BOUND",
+            completionDeadlineAtIso = deadlineIso,
+            interventionDeadlineAtIso = null,
+            estimatedMaxMinutes = 30,
+            revision = 1,
+            requiresUser = "YES",
+            reason = "需要提前起床处理值班",
+            updatedAtMillis = 1_000L
+        )
+        wakePlanDao.plans["wp-1"] = WakePlanEntity(
+            id = "wp-1",
+            sessionId = "s1",
+            eventId = "ev-high",
+            planType = "EVENT_WAKE",
+            revision = 1,
+            targetAtMillis = wakeTarget,
+            latestSafeWakeAtMillis = wakeTarget,
+            state = "SCHEDULED",
+            alarmIdentity = "letmesleep://alarm/plan/wp-1",
+            title = "课程群 · 紧急值班",
+            reason = "需要提前起床处理值班"
+        )
+        seedMessage(notifDao, "m1", "好像不用了，别人搞定了", 2_000L)
+
+        var cancelCalled = false
+        val outboxProcessor = OutboxProcessor(
+            wakePlanDao = wakePlanDao,
+            wakeScheduler = object : WakeScheduler {
+                override suspend fun schedule(plan: WakePlanEntity) = ScheduleResult.Success
+                override suspend fun cancel(planId: String, alarmIdentity: String): ScheduleResult {
+                    cancelCalled = true
+                    return ScheduleResult.Success
+                }
+            }
+        )
+        val dndController = LocalNoopDndController()
+        val sessionManager = RestSessionManager(
+            restSessionDao = sessionDao,
+            wakePlanDao = wakePlanDao,
+            eventDao = eventDao,
+            coverageGapDao = LocalCoverageGapDao(),
+            outboxProcessor = outboxProcessor,
+            dndController = dndController
+        )
+
+        val aiProvider = object : AiProvider {
+            override suspend fun analyze(request: EventAnalysisRequest): AiCallResult {
+                return AiCallResult.Success(
+                    AiDecisionResponse(
+                        schemaVersion = "1.0",
+                        requestId = request.requestId,
+                        sessionId = request.sessionId,
+                        eventId = request.eventId,
+                        eventRevision = request.eventRevision,
+                        requiresUser = TriState.NO,
+                        risk = EventRisk.LOW,
+                        urgency = EventUrgency.CAN_WAIT,
+                        eventStatus = EventStatus.CANCELLED,
+                        completionDeadlineAt = null,
+                        confidence = 0.85,
+                        evidenceIds = listOf("m1"),
+                        resolutionEvidenceIds = listOf("m1"),
+                        uncertainty = listOf("他人转述，未本人确认"),
+                        reason = "他人称好像不用了",
+                        matchedEventId = "ev-high"
+                    ),
+                    "fake"
+                )
+            }
+            override suspend fun testConnection() = Result.success("ok")
+        }
+
+        val pipeline = MessageAnalysisPipeline(
+            notificationDao = notifDao,
+            restSessionDao = sessionDao,
+            sourcePolicyDao = policyDao,
+            eventDao = eventDao,
+            cipher = PlainCipher(),
+            policyResolver = PolicyResolver(),
+            aggregationEngine = EventAggregationEngine(aiProvider),
+            settingsProvider = { AppSettings(aiCloudConsentGranted = true) },
+            onWakeActionReady = { sId, gMode, eId, rev, act, target, latest, title, reason ->
+                sessionManager.handleWakeAction(sId, gMode, eId, rev, act, target, latest, title, reason)
+            }
+        )
+
+        pipeline.processNewMessage("m1")
+        val updatedEvent = eventDao.events["ev-high"]!!
+        assertEquals("UPDATED", updatedEvent.status)
+        assertEquals("HIGH", updatedEvent.risk)
+        assertEquals("TIME_BOUND", updatedEvent.urgency)
+        assertEquals(deadlineIso, updatedEvent.completionDeadlineAtIso)
+        assertEquals(1, updatedEvent.revision)
+        assertFalse(cancelCalled)
+        assertEquals("SCHEDULED", wakePlanDao.plans["wp-1"]?.state)
+        assertEquals(wakeTarget, wakePlanDao.plans["wp-1"]?.targetAtMillis)
+    }
+
+    @Test
+    fun `AI failure fallback matching existing high-risk event preserves deadline and scheduled WakePlan`() = runTest {
+        val notifDao = InMemoryNotificationDao()
+        val sessionDao = InMemoryRestSessionDao(baseSession(guardMode = "REAL"))
+        val policyDao = InMemorySourcePolicyDao()
+        val eventDao = InMemoryEventDao()
+        val wakePlanDao = LocalWakePlanDao()
+        val deadlineIso = OffsetDateTime.now(ZoneOffset.UTC).plusHours(5).toString()
+        val wakeTarget = System.currentTimeMillis() + 4 * 3600_000L
+
+        eventDao.events["ev-high"] = EventEntity(
+            id = "ev-high",
+            sessionId = "s1",
+            conversationId = "conv-1",
+            title = "课程群 · 表格提交",
+            status = "OPEN",
+            risk = "HIGH",
+            urgency = "TIME_BOUND",
+            completionDeadlineAtIso = deadlineIso,
+            interventionDeadlineAtIso = null,
+            estimatedMaxMinutes = 20,
+            revision = 1,
+            requiresUser = "YES",
+            reason = "明早提交表格",
+            updatedAtMillis = 1_000L
+        )
+        wakePlanDao.plans["wp-1"] = WakePlanEntity(
+            id = "wp-1",
+            sessionId = "s1",
+            eventId = "ev-high",
+            planType = "EVENT_WAKE",
+            revision = 1,
+            targetAtMillis = wakeTarget,
+            latestSafeWakeAtMillis = wakeTarget,
+            state = "SCHEDULED",
+            alarmIdentity = "letmesleep://alarm/plan/wp-1",
+            title = "课程群 · 表格提交",
+            reason = "明早提交表格"
+        )
+        seedMessage(notifDao, "m2", "表格提交说明已改期，稍后发新链接", 2_000L)
+
+        var cancelCalled = false
+        val outboxProcessor = OutboxProcessor(
+            wakePlanDao = wakePlanDao,
+            wakeScheduler = object : WakeScheduler {
+                override suspend fun schedule(plan: WakePlanEntity) = ScheduleResult.Success
+                override suspend fun cancel(planId: String, alarmIdentity: String): ScheduleResult {
+                    cancelCalled = true
+                    return ScheduleResult.Success
+                }
+            }
+        )
+        val dndController = LocalNoopDndController()
+        val sessionManager = RestSessionManager(
+            restSessionDao = sessionDao,
+            wakePlanDao = wakePlanDao,
+            eventDao = eventDao,
+            coverageGapDao = LocalCoverageGapDao(),
+            outboxProcessor = outboxProcessor,
+            dndController = dndController
+        )
+
+        val failingAi = object : AiProvider {
+            override suspend fun analyze(request: EventAnalysisRequest) = AiCallResult.Failure("HTTP 504 timeout", isTimeoutOrRateLimit = true)
+            override suspend fun testConnection() = Result.success("ok")
+        }
+
+        val pipeline = MessageAnalysisPipeline(
+            notificationDao = notifDao,
+            restSessionDao = sessionDao,
+            sourcePolicyDao = policyDao,
+            eventDao = eventDao,
+            cipher = PlainCipher(),
+            policyResolver = PolicyResolver(),
+            aggregationEngine = EventAggregationEngine(failingAi),
+            settingsProvider = { AppSettings(aiCloudConsentGranted = true) },
+            onWakeActionReady = { sId, gMode, eId, rev, act, target, latest, title, reason ->
+                sessionManager.handleWakeAction(sId, gMode, eId, rev, act, target, latest, title, reason)
+            }
+        )
+
+        pipeline.processNewMessage("m2")
+        val updatedEvent = eventDao.events["ev-high"]!!
+        assertEquals("UPDATED", updatedEvent.status)
+        assertEquals("HIGH", updatedEvent.risk)
+        assertEquals("TIME_BOUND", updatedEvent.urgency)
+        assertEquals(deadlineIso, updatedEvent.completionDeadlineAtIso)
+        assertEquals(1, updatedEvent.revision)
+        assertFalse(cancelCalled)
+        assertEquals("SCHEDULED", wakePlanDao.plans["wp-1"]?.state)
     }
 }

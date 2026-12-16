@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,6 +59,7 @@ class PreSleepCheckAndFollowUpTest {
         override suspend fun updateConversationType(conversationId: String, type: String, confidence: String) = Unit
         override suspend fun getConversationById(id: String) = convs[id]
         override fun observeConversations(): Flow<List<ConversationEntity>> = flowOf(convs.values.toList())
+        override suspend fun getAllConversationsSync(): List<ConversationEntity> = convs.values.toList()
         override suspend fun insertSenderAliasIfAbsent(alias: SenderAliasEntity) = 1L
         override suspend fun findSenderAlias(conversationId: String, senderKey: String) = null
         override suspend fun getSenderAliasById(id: String) = null
@@ -68,6 +70,7 @@ class PreSleepCheckAndFollowUpTest {
         override suspend fun getMessageById(id: String) = msgs[id]
         override fun observeRecentMessages(): Flow<List<MessageEntity>> = flowOf(msgs.values.toList())
         override fun observeMessagesForSession(sessionId: String): Flow<List<MessageEntity>> = flowOf(emptyList())
+        override suspend fun getMessagesForSessionSync(sessionId: String): List<MessageEntity> = emptyList()
         override suspend fun getRecentMessagesForConversation(conversationId: String) = emptyList<MessageEntity>()
         override suspend fun getRecentMessagesForConversationSince(conversationId: String, sinceMillis: Long) = emptyList<MessageEntity>()
         override suspend fun getMessagesForConversationSince(conversationId: String, sinceMillis: Long, limit: Int) = emptyList<MessageEntity>()
@@ -80,10 +83,14 @@ class PreSleepCheckAndFollowUpTest {
         override suspend fun deleteAllMessages() { msgs.clear() }
         override suspend fun deleteAllRecords() = Unit
         override suspend fun deleteAllSenders() = Unit
+        override suspend fun deleteOrphanSenders() = Unit
+        override suspend fun deleteOrphanConversations() = Unit
         override suspend fun deleteAllConversations() { convs.clear() }
     }
 
-    private class FakeEventDao : EventDao {
+    private class FakeEventDao(
+        private val messageLookup: (String) -> MessageEntity? = { null }
+    ) : EventDao {
         val events = linkedMapOf<String, EventEntity>()
         val evidences = mutableListOf<EventEvidenceEntity>()
         override suspend fun upsertEvent(event: EventEntity) { events[event.id] = event }
@@ -93,7 +100,10 @@ class PreSleepCheckAndFollowUpTest {
         override suspend fun findActiveEventForSessionConversation(sessionId: String, conversationId: String) = null
         override suspend fun findActiveEventsForSessionConversation(sessionId: String, conversationId: String) = emptyList<EventEntity>()
         override suspend fun getEventById(id: String) = events[id]
-        override suspend fun getEvidenceMessagesForEvent(eventId: String) = emptyList<MessageEntity>()
+        override suspend fun updateEventStatus(eventId: String, status: String, updatedAtMillis: Long) = Unit
+        override suspend fun getEvidencesForEvents(eventIds: List<String>) = evidences.filter { it.eventId in eventIds }
+        override suspend fun getEvidenceMessagesForEvent(eventId: String) =
+            evidences.filter { it.eventId == eventId }.mapNotNull { messageLookup(it.messageId) }
         override fun observeEventsForSession(sessionId: String): Flow<List<EventEntity>> = flowOf(emptyList())
         override suspend fun getEventsForSessionSync(sessionId: String) = emptyList<EventEntity>()
         override suspend fun getEventsSince(sinceMillis: Long, limit: Int) = events.values.filter { it.updatedAtMillis >= sinceMillis }
@@ -115,6 +125,8 @@ class PreSleepCheckAndFollowUpTest {
         override suspend fun upsert(session: RestSessionEntity) { active = session }
         override fun observeActiveSession(): Flow<RestSessionEntity?> = flowOf(active)
         override suspend fun getActiveSession() = active
+        override suspend fun getNonTerminalSession() = active
+        override suspend fun updatePlannedEndIfActive(sessionId: String, newEndMillis: Long) = 0
         override fun observeLatestSession(): Flow<RestSessionEntity?> = flowOf(active)
         override fun observeRecentSessions(limit: Int): Flow<List<RestSessionEntity>> = flowOf(emptyList())
         override suspend fun getById(id: String) = active?.takeIf { it.id == id }
@@ -123,6 +135,7 @@ class PreSleepCheckAndFollowUpTest {
         override suspend fun getRecentEndedSessions(limit: Int) = listOfNotNull(lastEnded)
         override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
         override suspend fun deleteAll() = Unit
+        override suspend fun tryReserveAiCallBudget(sessionId: String, maxCalls: Int): Int = 1
         override suspend fun recordAiCallOutcome(sessionId: String, requests: Int, successes: Int, failures: Int, timeouts: Int, retries: Int, fallbacks: Int, promptTokens: Int?, completionTokens: Int?, totalTokens: Int?) = Unit
     }
 
@@ -149,6 +162,7 @@ class PreSleepCheckAndFollowUpTest {
             }
         }
         override suspend fun deleteById(id: String) { items.remove(id) }
+        override suspend fun deleteTerminalOlderThan(cutoffMillis: Long) = Unit
         override suspend fun deleteAll() { items.clear() }
     }
 
@@ -162,11 +176,18 @@ class PreSleepCheckAndFollowUpTest {
         override suspend fun getActivePlansForSession(sessionId: String) = plans.values.filter { it.sessionId == sessionId && it.state in setOf("PENDING", "SCHEDULED") }
         override suspend fun getFiringPlansForSession(sessionId: String) = emptyList<WakePlanEntity>()
         override suspend fun claimPlanForFiring(planId: String, expectedRevision: Int) = 0
+        override suspend fun markPlanScheduledIfPending(planId: String, expectedRevision: Int) = 0
+        override suspend fun markPlanFailedIfPending(planId: String, expectedRevision: Int) = 0
+        override suspend fun markPlanCancelledIfActive(planId: String) = 0
+        override suspend fun markPlanExpiredIfActive(planId: String) = 0
         override suspend fun hasPendingOutboxForPlan(planId: String, operation: String, planPrefix: String) = false
         override fun observePendingOutboxCount(): Flow<Int> = flowOf(0)
         override fun observeActivePlans(): Flow<List<WakePlanEntity>> = flowOf(plans.values.toList())
         override fun observePlansForSession(sessionId: String): Flow<List<WakePlanEntity>> = flowOf(plans.values.toList())
+        override suspend fun getPlansForSessionSync(sessionId: String) = plans.values.filter { it.sessionId == sessionId }
         override suspend fun getPendingOutbox() = outbox.values.filter { it.state == "PENDING" }
+        override suspend fun deleteExpiredOrTerminalPlans(cutoffMillis: Long) = Unit
+        override suspend fun deleteCompletedOutbox(cutoffMillis: Long) = Unit
         override suspend fun deleteAllPlans() { plans.clear() }
         override suspend fun deleteAllOutbox() { outbox.clear() }
     }
@@ -175,7 +196,7 @@ class PreSleepCheckAndFollowUpTest {
     fun `bedtime check surfaces captureOnlyDuringRest note and never creates alarms before confirmation`() = runTest {
         val now = OffsetDateTime.parse("2026-12-16T23:00:00+08:00")
         val notifDao = FakeNotifDao()
-        val eventDao = FakeEventDao()
+        val eventDao = FakeEventDao { mid -> notifDao.msgs[mid] }
         val sessionDao = FakeSessionDao()
         val followUpDao = FakeFollowUpDao()
         val repo = PreSleepCheckRepository(
@@ -202,7 +223,7 @@ class PreSleepCheckAndFollowUpTest {
         val now = OffsetDateTime.parse("2026-12-16T23:00:00+08:00")
         val plannedWake = OffsetDateTime.parse("2026-12-17T08:00:00+08:00")
         val notifDao = FakeNotifDao()
-        val eventDao = FakeEventDao()
+        val eventDao = FakeEventDao { mid -> notifDao.msgs[mid] }
         val sessionDao = FakeSessionDao()
         val followUpDao = FakeFollowUpDao()
         val wakeDao = FakeWakeDao()
@@ -224,7 +245,7 @@ class PreSleepCheckAndFollowUpTest {
             window = PreSleepCheckWindow.LAST_1_HOUR,
             plannedEndAtMillis = plannedWake.toInstant().toEpochMilli(),
             wakeConfig = WakeCalculationConfig(15, 15),
-            settings = AppSettings()
+            settings = AppSettings(captureOnlyDuringRest = false)
         )
         assertEquals(1, report.items.size)
         val item = report.items.first()
@@ -238,7 +259,7 @@ class PreSleepCheckAndFollowUpTest {
             window = PreSleepCheckWindow.LAST_1_HOUR,
             plannedEndAtMillis = plannedWake.toInstant().toEpochMilli(),
             wakeConfig = WakeCalculationConfig(15, 15),
-            settings = AppSettings()
+            settings = AppSettings(captureOnlyDuringRest = false)
         )
         val fuItem = report2.items.first { it.followUpId == followUp.id }
 
@@ -258,9 +279,12 @@ class PreSleepCheckAndFollowUpTest {
             coverageGapDao = object : CoverageGapDao {
                 override suspend fun insert(gap: CoverageGapEntity) = Unit
                 override fun observeRecent(): Flow<List<CoverageGapEntity>> = flowOf(emptyList())
+                override fun observeUnresolved(): Flow<List<CoverageGapEntity>> = flowOf(emptyList())
                 override fun observeForSession(sessionId: String): Flow<List<CoverageGapEntity>> = flowOf(emptyList())
+                override suspend fun getForSessionSync(sessionId: String): List<CoverageGapEntity> = emptyList()
                 override suspend fun countGapsSince(sinceMillis: Long) = 0
                 override suspend fun closeOpenGaps(endAtMillis: Long) = Unit
+                override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
                 override suspend fun deleteAll() = Unit
             },
             outboxProcessor = outbox,
@@ -314,5 +338,73 @@ class PreSleepCheckAndFollowUpTest {
         )
         repo.runCheck(PreSleepCheckWindow.TODAY, null, WakeCalculationConfig(15, 15), AppSettings())
         assertEquals("EXPIRED", followUpDao.getById("fu-expired")?.status)
+    }
+
+    @Test
+    fun `PER-08 and UIH-08 promoteToFollowUp deduplicates with sourceSessionId and markItemHandled excludes message permanently`() = runTest {
+        val now = OffsetDateTime.parse("2026-12-16T22:30:00+08:00")
+        val notifDao = FakeNotifDao().apply {
+            convs["c1"] = ConversationEntity("c1", "WECHAT", "k1", "GROUP", "项目群", "CONFIRMED")
+            msgs["m-msg1"] = MessageEntity(
+                id = "m-msg1",
+                sessionId = "s-prev",
+                notificationRecordId = "r1",
+                conversationId = "c1",
+                senderId = null,
+                senderLabel = "王经理",
+                contentEncrypted = "明早 08:30 前提交周报",
+                visibility = "FULL",
+                receivedAtMillis = now.minusMinutes(10).toInstant().toEpochMilli(),
+                fingerprint = "fp-1"
+            )
+            msgs["m-msg2"] = MessageEntity(
+                id = "m-msg2",
+                sessionId = "s-prev",
+                notificationRecordId = "r2",
+                conversationId = "c1",
+                senderId = null,
+                senderLabel = "李同事",
+                contentEncrypted = "明早 09:00 前把合同发给我审批",
+                visibility = "FULL",
+                receivedAtMillis = now.minusMinutes(5).toInstant().toEpochMilli(),
+                fingerprint = "fp-2"
+            )
+        }
+        val eventDao = FakeEventDao { mid -> notifDao.msgs[mid] }
+        val followUpDao = FakeFollowUpDao()
+        val repo = PreSleepCheckRepository(
+            notificationDao = notifDao,
+            eventDao = eventDao,
+            restSessionDao = FakeSessionDao(),
+            followUpDao = followUpDao,
+            cipher = plainCipher,
+            clock = Clock.fixed(now.toInstant(), ZoneOffset.ofHours(8))
+        )
+
+        val initialReport = repo.runCheck(PreSleepCheckWindow.TODAY, null, WakeCalculationConfig(15, 15), AppSettings())
+        val msgItem = initialReport.items.firstOrNull { it.sourceType == PreSleepItemSource.MESSAGE }
+        assertNotNull(msgItem)
+
+        // Promoting same MESSAGE item twice deduplicates and backfills sourceSessionId
+        val fu1 = repo.promoteToFollowUp(msgItem!!)
+        val fu2 = repo.promoteToFollowUp(msgItem)
+        assertEquals(fu1.id, fu2.id)
+        assertEquals("s-prev", fu1.sourceSessionId)
+        assertEquals(1, followUpDao.items.size)
+
+        // Re-running check does not duplicate MESSAGE alongside the active follow-up
+        val secondReport = repo.runCheck(PreSleepCheckWindow.TODAY, null, WakeCalculationConfig(15, 15), AppSettings())
+        assertTrue(secondReport.items.any { it.followUpId == fu1.id })
+        assertFalse(secondReport.items.any { it.sourceType == PreSleepItemSource.MESSAGE })
+
+        // Now mark a fresh unlinked message handled via UIH-08 and confirm subsequent runCheck excludes it
+        followUpDao.items.clear()
+        val thirdReport = repo.runCheck(PreSleepCheckWindow.TODAY, null, WakeCalculationConfig(15, 15), AppSettings())
+        val itemToHandle = thirdReport.items.first { it.sourceType == PreSleepItemSource.MESSAGE }
+        repo.markItemHandled(itemToHandle)
+        assertTrue(eventDao.events.values.any { it.id.startsWith("presleep-handled:") && it.status == "RESOLVED" })
+
+        val fourthReport = repo.runCheck(PreSleepCheckWindow.TODAY, null, WakeCalculationConfig(15, 15), AppSettings())
+        assertFalse(fourthReport.items.any { it.itemId == itemToHandle.itemId })
     }
 }

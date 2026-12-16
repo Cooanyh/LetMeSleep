@@ -362,4 +362,76 @@ class FalseWakeAndHighRiskRegressionTest {
         assertEquals(TriState.YES, res.requiresUser)
         assertEquals(EventRisk.HIGH, res.risk)
     }
+
+    @Test
+    fun `urgency UNKNOWN or missing-deadline TIME_BOUND on emergency escalates to WAKE_IMMEDIATE`() = runTest {
+        val unknownEngine = fixedAiEngine { req ->
+            AiDecisionResponse(
+                schemaVersion = "1.0",
+                requestId = req.requestId,
+                sessionId = req.sessionId,
+                eventId = req.eventId,
+                eventRevision = 1,
+                requiresUser = TriState.YES,
+                risk = EventRisk.MEDIUM,
+                urgency = EventUrgency.UNKNOWN,
+                eventStatus = EventStatus.OPEN,
+                evidenceIds = listOf("m1"),
+                reason = "不确定紧迫度"
+            )
+        }
+        val emergencyReq = baseRequest(listOf(ContextMessageSnippet("m1", "家人", "救命，突发事故送医院了！", nowDt.toString())))
+        val outUnknown = unknownEngine.evaluate(emergencyReq, { 1 }, null, morningWakeDt.toInstant(), nightConfig)
+        assertEquals(EventRisk.HIGH, outUnknown.decision.risk)
+        assertEquals(EventUrgency.IMMEDIATE, outUnknown.decision.urgency)
+        assertEquals(WakeAction.WAKE_IMMEDIATE, outUnknown.wakeResult?.action)
+
+        val timeBoundNoDeadlineEngine = fixedAiEngine { req ->
+            AiDecisionResponse(
+                schemaVersion = "1.0",
+                requestId = req.requestId,
+                sessionId = req.sessionId,
+                eventId = req.eventId,
+                eventRevision = 1,
+                requiresUser = TriState.YES,
+                risk = EventRisk.LOW,
+                urgency = EventUrgency.TIME_BOUND,
+                completionDeadlineAt = null,
+                eventStatus = EventStatus.OPEN,
+                evidenceIds = listOf("m1"),
+                reason = "未提取到截止时间"
+            )
+        }
+        val outNoDeadline = timeBoundNoDeadlineEngine.evaluate(emergencyReq, { 1 }, null, morningWakeDt.toInstant(), nightConfig)
+        assertEquals(EventRisk.HIGH, outNoDeadline.decision.risk)
+        assertEquals(EventUrgency.IMMEDIATE, outNoDeadline.decision.urgency)
+        assertEquals(WakeAction.WAKE_IMMEDIATE, outNoDeadline.wakeResult?.action)
+    }
+
+    @Test
+    fun `valid HIGH TIME_BOUND emergency with explicit future deadline preserves scheduled wake`() = runTest {
+        val engine = fixedAiEngine { req ->
+            AiDecisionResponse(
+                schemaVersion = "1.0",
+                requestId = req.requestId,
+                sessionId = req.sessionId,
+                eventId = req.eventId,
+                eventRevision = 1,
+                requiresUser = TriState.YES,
+                risk = EventRisk.HIGH,
+                urgency = EventUrgency.TIME_BOUND,
+                completionDeadlineAt = "2026-12-16T06:00:00+08:00",
+                estimatedDurationMinutes = EstimatedDurationMinutes(15, 30),
+                eventStatus = EventStatus.OPEN,
+                evidenceIds = listOf("m1"),
+                deadlineEvidenceIds = listOf("m1"),
+                reason = "紧急集合明早六点"
+            )
+        }
+        val req = baseRequest(listOf(ContextMessageSnippet("m1", "队长", "紧急集合，明早6点到操场", nowDt.toString())))
+        val out = engine.evaluate(req, { 1 }, null, morningWakeDt.toInstant(), nightConfig)
+        assertEquals(EventUrgency.TIME_BOUND, out.decision.urgency)
+        assertEquals(WakeAction.SCHEDULE_WAKE, out.wakeResult?.action)
+        assertEquals(OffsetDateTime.parse("2026-12-16T05:00:00+08:00").toInstant(), out.wakeResult?.targetWakeAt)
+    }
 }

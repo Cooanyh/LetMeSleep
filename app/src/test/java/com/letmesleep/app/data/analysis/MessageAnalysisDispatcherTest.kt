@@ -154,6 +154,7 @@ class MessageAnalysisDispatcherTest {
                 override suspend fun expireTasksForSession(sessionId: String, reason: String, updatedAtMillis: Long) = Unit
                 override fun observePendingCountForSession(sessionId: String): Flow<Int> = flowOf(0)
                 override fun observeFailedCountForSession(sessionId: String): Flow<Int> = flowOf(0)
+                override suspend fun countIncompleteTasksForSession(sessionId: String): Int = 0
                 override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
                 override suspend fun deleteAll() = Unit
             }
@@ -162,6 +163,8 @@ class MessageAnalysisDispatcherTest {
                 override suspend fun upsert(session: RestSessionEntity) = Unit
                 override fun observeActiveSession(): Flow<RestSessionEntity?> = flowOf(active)
                 override suspend fun getActiveSession(): RestSessionEntity? = active
+                override suspend fun getNonTerminalSession(): RestSessionEntity? = active
+                override suspend fun updatePlannedEndIfActive(sessionId: String, newEndMillis: Long): Int = 0
                 override fun observeLatestSession(): Flow<RestSessionEntity?> = flowOf(active)
                 override fun observeRecentSessions(limit: Int): Flow<List<RestSessionEntity>> = flowOf(listOf(active))
                 override suspend fun getById(id: String) = if (id == "s-active") active else null
@@ -170,6 +173,7 @@ class MessageAnalysisDispatcherTest {
                 override suspend fun getRecentEndedSessions(limit: Int): List<RestSessionEntity> = emptyList()
                 override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
                 override suspend fun deleteAll() = Unit
+                override suspend fun tryReserveAiCallBudget(sessionId: String, maxCalls: Int): Int = 1
                 override suspend fun recordAiCallOutcome(sessionId: String, requests: Int, successes: Int, failures: Int, timeouts: Int, retries: Int, fallbacks: Int, promptTokens: Int?, completionTokens: Int?, totalTokens: Int?) = Unit
             }
             val activeRan = CompletableDeferred<Unit>()
@@ -235,6 +239,7 @@ class MessageAnalysisDispatcherTest {
                 override suspend fun expireTasksForSession(sessionId: String, reason: String, updatedAtMillis: Long) = Unit
                 override fun observePendingCountForSession(sessionId: String): Flow<Int> = flowOf(0)
                 override fun observeFailedCountForSession(sessionId: String): Flow<Int> = flowOf(0)
+                override suspend fun countIncompleteTasksForSession(sessionId: String): Int = 0
                 override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
                 override suspend fun deleteAll() = Unit
             }
@@ -242,9 +247,13 @@ class MessageAnalysisDispatcherTest {
             val gapDao = object : CoverageGapDao {
                 override suspend fun insert(gap: CoverageGapEntity) { gaps.add(gap) }
                 override fun observeRecent(): Flow<List<CoverageGapEntity>> = flowOf(gaps)
+                override fun observeUnresolved(): Flow<List<CoverageGapEntity>> =
+                    flowOf(gaps.filter { it.endAtMillis == null })
                 override fun observeForSession(sessionId: String): Flow<List<CoverageGapEntity>> = flowOf(gaps)
+                override suspend fun getForSessionSync(sessionId: String): List<CoverageGapEntity> = gaps.toList()
                 override suspend fun countGapsSince(sinceMillis: Long) = gaps.size
                 override suspend fun closeOpenGaps(endAtMillis: Long) = Unit
+                override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
                 override suspend fun deleteAll() = Unit
             }
             val executor = object : AnalysisPipelineExecutor {
@@ -266,6 +275,82 @@ class MessageAnalysisDispatcherTest {
             assertEquals(MessageAnalysisDispatcher.STATE_FAILED, tasks["m-fail"]?.state)
             assertEquals(3, tasks["m-fail"]?.attempts)
             assertEquals(1, gaps.size)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `recoverPendingTasks expires legacy null-sessionId tasks when session is missing or mismatch`(): Unit = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val tasks = Collections.synchronizedMap(linkedMapOf<String, AnalysisTaskEntity>())
+            tasks["m-null-session"] = AnalysisTaskEntity(
+                messageId = "m-null-session",
+                sessionId = null,
+                conversationId = "c1",
+                state = MessageAnalysisDispatcher.STATE_PENDING,
+                attempts = 0,
+                priority = 2,
+                lastError = null,
+                createdAtMillis = 10_000L,
+                updatedAtMillis = 10_000L
+            )
+            val taskDao = object : AnalysisTaskDao {
+                override suspend fun insertIfAbsent(task: AnalysisTaskEntity): Long = 1L
+                override suspend fun getByMessageId(messageId: String) = tasks[messageId]
+                override suspend fun getRecoverableTasks(limit: Int) = tasks.values.filter { it.state == MessageAnalysisDispatcher.STATE_PENDING }
+                override suspend fun getDuePendingTasks(nowMillis: Long, limit: Int) = emptyList<AnalysisTaskEntity>()
+                override suspend fun getNextRetryTimeMillis(): Long? = null
+                override suspend fun countPendingTasks(): Int = tasks.values.count { it.state == MessageAnalysisDispatcher.STATE_PENDING }
+                override suspend fun claimPendingTask(messageId: String, nowMillis: Long): Int = 0
+                override suspend fun getPendingForConversation(conversationId: String) = emptyList<AnalysisTaskEntity>()
+                override suspend fun getPendingForSessionConversation(sessionId: String?, conversationId: String) = emptyList<AnalysisTaskEntity>()
+                override suspend fun updateStatus(messageId: String, state: String, attempts: Int, lastError: String?, updatedAtMillis: Long) {
+                    tasks[messageId]?.let { tasks[messageId] = it.copy(state = state, attempts = attempts, lastError = lastError, updatedAtMillis = updatedAtMillis) }
+                }
+                override suspend fun updateTaskState(messageId: String, state: String, attempts: Int, lastError: String?, nextRetryAtMillis: Long?, mergedIntoMessageId: String?, updatedAtMillis: Long) {
+                    tasks[messageId]?.let { tasks[messageId] = it.copy(state = state, attempts = attempts, lastError = lastError, nextRetryAtMillis = nextRetryAtMillis, mergedIntoMessageId = mergedIntoMessageId, updatedAtMillis = updatedAtMillis) }
+                }
+                override suspend fun expireTasksForSession(sessionId: String, reason: String, updatedAtMillis: Long) = Unit
+                override fun observePendingCountForSession(sessionId: String): Flow<Int> = flowOf(0)
+                override fun observeFailedCountForSession(sessionId: String): Flow<Int> = flowOf(0)
+                override suspend fun countIncompleteTasksForSession(sessionId: String): Int = 0
+                override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
+                override suspend fun deleteAll() = Unit
+            }
+            val sessionDao = object : RestSessionDao {
+                override suspend fun upsert(session: RestSessionEntity) = Unit
+                override fun observeActiveSession(): Flow<RestSessionEntity?> = flowOf(null)
+                override suspend fun getActiveSession(): RestSessionEntity? =
+                    RestSessionEntity("s-active", "NIGHT", "SHADOW", 1_000L, 90_000L, null, "ACTIVE", "{}", "HEALTHY")
+                override suspend fun getNonTerminalSession(): RestSessionEntity? = getActiveSession()
+                override suspend fun updatePlannedEndIfActive(sessionId: String, newEndMillis: Long) = 0
+                override fun observeLatestSession(): Flow<RestSessionEntity?> = flowOf(null)
+                override fun observeRecentSessions(limit: Int): Flow<List<RestSessionEntity>> = flowOf(emptyList())
+                override suspend fun getById(id: String): RestSessionEntity? = null
+                override suspend fun getSessionsSince(sinceMillis: Long): List<RestSessionEntity> = emptyList()
+                override suspend fun getLastEndedSession(): RestSessionEntity? = null
+                override suspend fun getRecentEndedSessions(limit: Int): List<RestSessionEntity> = emptyList()
+                override suspend fun deleteOlderThan(cutoffMillis: Long) = Unit
+                override suspend fun deleteAll() = Unit
+                override suspend fun tryReserveAiCallBudget(sessionId: String, maxCalls: Int): Int = 1
+                override suspend fun recordAiCallOutcome(sessionId: String, requests: Int, successes: Int, failures: Int, timeouts: Int, retries: Int, fallbacks: Int, promptTokens: Int?, completionTokens: Int?, totalTokens: Int?) = Unit
+            }
+            val dispatcher = MessageAnalysisDispatcher(
+                executor = object : AnalysisPipelineExecutor {
+                    override suspend fun triageMessage(messageId: String) = AnalysisTriage(messageId, "c1", PolicyStrategy.SMART)
+                    override suspend fun executeFastPath(triage: AnalysisTriage) = Unit
+                    override suspend fun executeAiAnalysis(triage: AnalysisTriage) = Unit
+                },
+                maxConcurrentAiCalls = 1,
+                scope = scope,
+                analysisTaskDao = taskDao,
+                restSessionDao = sessionDao,
+                clockMillis = { 20_000L }
+            )
+            dispatcher.recoverPendingTasks()
+            assertEquals(MessageAnalysisDispatcher.STATE_EXPIRED, tasks["m-null-session"]?.state)
         } finally {
             scope.cancel()
         }

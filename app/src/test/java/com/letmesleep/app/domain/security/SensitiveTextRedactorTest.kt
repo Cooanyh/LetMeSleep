@@ -48,4 +48,24 @@ class SensitiveTextRedactorTest {
         assertEquals("联系人-1", SensitiveTextRedactor.anonymizeLabel("张老师", "联系人", map))
         assertEquals("联系人-2", SensitiveTextRedactor.anonymizeLabel("李同学", "联系人", map))
     }
+
+    @Test
+    fun `redacts formatted phone, spaced bankcard, url token path and fragment, and anonymizes known names`() {
+        val raw = "拨打 +86 138-0013-8000 或转账 6222 0212 3456 7890 123，打开 https://x.com/token/secretToken#hashSecret 通知张三"
+        val redacted = SensitiveTextRedactor.redact(raw)
+
+        assertFalse(redacted.contains("138-0013-8000"))
+        assertFalse(redacted.contains("6222 0212 3456 7890 123"))
+        assertFalse(redacted.contains("secretToken"))
+        assertFalse(redacted.contains("hashSecret"))
+        assertTrue(redacted.contains("[手机号已脱敏]"))
+        assertTrue(redacted.contains("[银行卡号已脱敏]"))
+        assertTrue(redacted.contains("https://x.com/token/[令牌已脱敏]#[片段已脱敏]"))
+
+        val anonymized = SensitiveTextRedactor.anonymizeKnownNames(
+            "张三老师和张三在实验群",
+            mapOf("张三" to "联系人-1", "张三老师" to "联系人-2", "实验群" to "会话-1")
+        )
+        assertEquals("联系人-2和联系人-1在会话-1", anonymized)
+    }
 }

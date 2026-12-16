@@ -76,4 +76,16 @@ class DecisionValidatorTest {
         val result = validator.validate(sampleRequest(), bad, priorRisk = EventRisk.HIGH)
         assertTrue(result is DecisionValidationResult.Invalid)
     }
+
+    @Test
+    fun `requiresUser YES without evidenceIds, duplicate deadlineIds, or NaN confidence fails`() {
+        val noEv = validResponse().copy(evidenceIds = emptyList(), deadlineEvidenceIds = emptyList())
+        assertTrue(validator.validate(sampleRequest(), noEv) is DecisionValidationResult.Invalid)
+
+        val nanConf = validResponse().copy(confidence = Double.NaN)
+        assertTrue(validator.validate(sampleRequest(), nanConf) is DecisionValidationResult.Invalid)
+
+        val dupDl = validResponse().copy(deadlineEvidenceIds = listOf("m-001", "m-001"))
+        assertTrue(validator.validate(sampleRequest(), dupDl) is DecisionValidationResult.Invalid)
+    }
 }

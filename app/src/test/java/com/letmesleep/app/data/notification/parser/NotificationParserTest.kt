@@ -367,4 +367,106 @@ class NotificationParserTest {
         assertEquals("班长", grp.senderLabel)
         assertEquals("明天8点集合", grp.content)
     }
+
+    @Test
+    fun `body mentioning mini program or official account stays private without marker in title`() {
+        val wc = registry.parse(
+            NotificationSnapshot(
+                packageName = "com.tencent.mm",
+                notificationKey = "w-body-kw",
+                postedAtMillis = 1_700_000_000_000L,
+                title = "老同学",
+                text = "帮我看下那个小程序和公众号，微信支付转我10元",
+                subText = null,
+                bigText = null,
+                conversationTitle = null,
+                isGroupConversation = false
+            )
+        )
+        assertEquals(ConversationType.PRIVATE, wc.conversationType)
+        assertEquals("老同学", wc.conversationLabel)
+        assertEquals("老同学", wc.senderLabel)
+
+        val qq = registry.parse(
+            NotificationSnapshot(
+                packageName = "com.tencent.mobileqq",
+                notificationKey = "q-body-kw",
+                postedAtMillis = 1_700_000_000_000L,
+                title = "室友",
+                text = "服务通知链接点不开，腾讯新闻发了个文章",
+                subText = null,
+                bigText = null,
+                conversationTitle = null,
+                isGroupConversation = false
+            )
+        )
+        assertEquals(ConversationType.PRIVATE, qq.conversationType)
+        assertEquals("室友", qq.conversationLabel)
+    }
+
+    @Test
+    fun `private chat with short colon prefix stays private without splitting sender`() {
+        val wc = registry.parse(
+            NotificationSnapshot(
+                packageName = "com.tencent.mm",
+                notificationKey = "w-colon-priv",
+                postedAtMillis = 1_700_000_000_000L,
+                title = "张三",
+                text = "老师：明天上午交实验报告",
+                subText = null,
+                bigText = null,
+                conversationTitle = null,
+                isGroupConversation = false
+            )
+        )
+        assertEquals(ConversationType.PRIVATE, wc.conversationType)
+        assertEquals("张三", wc.conversationLabel)
+        assertEquals("张三", wc.senderLabel)
+        assertEquals("老师：明天上午交实验报告", wc.content)
+    }
+
+    @Test
+    fun `dedup fingerprint avoids 2s bucket collisions and matches exact redelivery timestamp`() {
+        val rapid1 = registry.parse(
+            NotificationSnapshot(
+                packageName = "com.tencent.mm",
+                notificationKey = "w-rapid",
+                postedAtMillis = 1_700_000_000_100L,
+                title = "李四",
+                text = "好的",
+                subText = null,
+                bigText = null,
+                conversationTitle = null,
+                isGroupConversation = false
+            )
+        )
+        val rapid2 = registry.parse(
+            NotificationSnapshot(
+                packageName = "com.tencent.mm",
+                notificationKey = "w-rapid",
+                postedAtMillis = 1_700_000_000_400L,
+                title = "李四",
+                text = "好的",
+                subText = null,
+                bigText = null,
+                conversationTitle = null,
+                isGroupConversation = false
+            )
+        )
+        val redelivered = registry.parse(
+            NotificationSnapshot(
+                packageName = "com.tencent.mm",
+                notificationKey = "w-rapid",
+                postedAtMillis = 1_700_000_000_100L,
+                title = "李四",
+                text = "好的",
+                subText = null,
+                bigText = null,
+                conversationTitle = null,
+                isGroupConversation = false
+            )
+        )
+        org.junit.Assert.assertNotEquals(rapid1.fingerprint, rapid2.fingerprint)
+        assertEquals(rapid1.fingerprint, redelivered.fingerprint)
+    }
 }

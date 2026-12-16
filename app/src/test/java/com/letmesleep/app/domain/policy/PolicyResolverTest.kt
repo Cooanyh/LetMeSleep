@@ -41,4 +41,19 @@ class PolicyResolverTest {
         val resolved = resolver.resolve(source, RestMode.NIGHT, rules)
         assertEquals(PolicyStrategy.SMART, resolved.strategy)
     }
+
+    @Test
+    fun `inferred unconfirmed sender cannot hit personal level NEVER_WAKE while confirmed sender can`() {
+        val rules = listOf(
+            SourcePolicyRule("1", PolicyScopeType.CONVERSATION_SENDER, "conv-1:sender-1", PolicyModeScope.ALL, PolicyStrategy.NEVER_WAKE, true),
+            SourcePolicyRule("2", PolicyScopeType.CONVERSATION, "conv-1", PolicyModeScope.ALL, PolicyStrategy.SMART, true)
+        )
+        val unconfirmedInferred = MessageSource(SourceApp.WECHAT, "conv-1", "sender-1", IdentityConfidence.INFERRED, false)
+        val blocked = resolver.resolve(unconfirmedInferred, RestMode.NIGHT, rules)
+        assertEquals(PolicyStrategy.SMART, blocked.strategy)
+
+        val confirmed = MessageSource(SourceApp.WECHAT, "conv-1", "sender-1", IdentityConfidence.CONFIRMED, true)
+        val allowed = resolver.resolve(confirmed, RestMode.NIGHT, rules)
+        assertEquals(PolicyStrategy.NEVER_WAKE, allowed.strategy)
+    }
 }

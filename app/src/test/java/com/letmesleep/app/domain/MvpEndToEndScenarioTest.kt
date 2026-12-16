@@ -46,18 +46,41 @@ class MvpEndToEndScenarioTest {
         override suspend fun upsertOutbox(op: OutboxOperationEntity) { outbox[op.id] = op }
         override suspend fun getPlanById(id: String): WakePlanEntity? = plans[id]
         override suspend fun getActivePlansForEvent(eventId: String): List<WakePlanEntity> =
-            plans.values.filter { it.eventId == eventId && it.state in setOf("PENDING", "SCHEDULED") }
+            plans.values.filter { it.eventId == eventId && it.state in setOf("PENDING", "SCHEDULED", "FIRING") }
         override suspend fun getActivePlansForSession(sessionId: String): List<WakePlanEntity> =
             plans.values.filter { it.sessionId == sessionId && it.state in setOf("PENDING", "SCHEDULED") }
         override suspend fun getFiringPlansForSession(sessionId: String): List<WakePlanEntity> =
             plans.values.filter { it.sessionId == sessionId && it.state == "FIRING" }
         override suspend fun claimPlanForFiring(planId: String, expectedRevision: Int): Int = 0
+        override suspend fun markPlanScheduledIfPending(planId: String, expectedRevision: Int): Int {
+            val p = plans[planId] ?: return 0
+            if (p.revision == expectedRevision && p.state == "PENDING") { plans[planId] = p.copy(state = "SCHEDULED"); return 1 }
+            return 0
+        }
+        override suspend fun markPlanFailedIfPending(planId: String, expectedRevision: Int): Int {
+            val p = plans[planId] ?: return 0
+            if (p.revision == expectedRevision && p.state == "PENDING") { plans[planId] = p.copy(state = "FAILED"); return 1 }
+            return 0
+        }
+        override suspend fun markPlanCancelledIfActive(planId: String): Int {
+            val p = plans[planId] ?: return 0
+            if (p.state in setOf("PENDING", "SCHEDULED", "FIRING")) { plans[planId] = p.copy(state = "CANCELLED"); return 1 }
+            return 0
+        }
+        override suspend fun markPlanExpiredIfActive(planId: String): Int {
+            val p = plans[planId] ?: return 0
+            if (p.state in setOf("PENDING", "SCHEDULED", "FIRING")) { plans[planId] = p.copy(state = "EXPIRED"); return 1 }
+            return 0
+        }
         override suspend fun hasPendingOutboxForPlan(planId: String, operation: String, planPrefix: String): Boolean =
             outbox.values.any { it.state == "PENDING" && it.operation == operation && (it.payload == planId || it.payload.startsWith("$planId|")) }
         override fun observePendingOutboxCount(): Flow<Int> = flowOf(0)
         override fun observeActivePlans(): Flow<List<WakePlanEntity>> = flowOf(plans.values.toList())
         override fun observePlansForSession(sessionId: String): Flow<List<WakePlanEntity>> = flowOf(plans.values.toList())
+        override suspend fun getPlansForSessionSync(sessionId: String): List<WakePlanEntity> = plans.values.filter { it.sessionId == sessionId }
         override suspend fun getPendingOutbox(): List<OutboxOperationEntity> = outbox.values.filter { it.state == "PENDING" }
+        override suspend fun deleteExpiredOrTerminalPlans(cutoffMillis: Long) = Unit
+        override suspend fun deleteCompletedOutbox(cutoffMillis: Long) = Unit
         override suspend fun deleteAllPlans() { plans.clear() }
         override suspend fun deleteAllOutbox() { outbox.clear() }
     }
