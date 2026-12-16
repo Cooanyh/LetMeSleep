@@ -74,10 +74,22 @@ object ScheduleContextBuilder {
         profile: UserProfileContext,
         includeSchedule: Boolean
     ): UserProfileContext {
-        return profile.copy(
-            locations = if (includeSchedule) profile.locations else "",
-            weeklySchedule = emptyList(),
-            specialExceptions = emptyList()
-        )
+        return if (includeSchedule) {
+            profile.copy(
+                weeklySchedule = emptyList(),
+                specialExceptions = emptyList()
+            )
+        } else {
+            profile.copy(
+                locations = "",
+                enableScheduleInAi = false,
+                workdays = emptyList(),
+                normalWakeTime = "",
+                morningPrepMinutes = 0,
+                commuteMinutes = 0,
+                weeklySchedule = emptyList(),
+                specialExceptions = emptyList()
+            )
+        }
     }
 }

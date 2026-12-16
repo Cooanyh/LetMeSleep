@@ -26,10 +26,15 @@ object UrgencyConsistencyGuard {
         val hasImmediateEmergency = IMMEDIATE_EMERGENCY_MARKERS.any { text.contains(it) }
         val isRoutineChecklist = ROUTINE_REMINDER_MARKERS.any { text.contains(it) } && !hasImmediateEmergency
 
-        // Guard 1: Contradictory CAN_WAIT or requiresUser=NO when message carries explicit immediate emergency markers
-        if (hasImmediateEmergency &&
-            (decision.urgency == EventUrgency.CAN_WAIT || decision.requiresUser == TriState.NO)
-        ) {
+        val hasExplicitDeadline = !decision.completionDeadlineAt.isNullOrBlank() ||
+            !decision.interventionDeadlineAt.isNullOrBlank()
+        val isSafeScheduledEmergency = decision.requiresUser == TriState.YES &&
+            decision.risk in setOf(EventRisk.HIGH, EventRisk.CRITICAL) &&
+            (decision.urgency == EventUrgency.IMMEDIATE ||
+                (decision.urgency == EventUrgency.TIME_BOUND && hasExplicitDeadline))
+
+        // Guard 1: Upgrade under-classified or uncertain decisions when message carries explicit immediate emergency markers
+        if (hasImmediateEmergency && !isSafeScheduledEmergency) {
             val upgradedRisk = when (decision.risk) {
                 EventRisk.CRITICAL -> EventRisk.CRITICAL
                 else -> EventRisk.HIGH
@@ -38,7 +43,7 @@ object UrgencyConsistencyGuard {
                 requiresUser = TriState.YES,
                 risk = upgradedRisk,
                 urgency = EventUrgency.IMMEDIATE,
-                reason = "${decision.reason}（本地一致性校验：检测到明确紧急或立即处理信号，已覆盖暂缓判断）"
+                reason = "${decision.reason}（本地一致性校验：检测到明确紧急或立即处理信号，已覆盖暂缓或不确定判断）"
             )
         }
 

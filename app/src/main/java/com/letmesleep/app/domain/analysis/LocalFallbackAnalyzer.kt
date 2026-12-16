@@ -9,21 +9,26 @@ class LocalFallbackAnalyzer {
         fallbackReason: String
     ): AiDecisionResponse {
         val latest = request.messages.lastOrNull()
-        val combinedText = request.messages.joinToString(" ") { it.content }
+        val triggerBatch = if (request.batchMessageIds.isNotEmpty()) {
+            request.messages.filter { it.messageId in request.batchMessageIds }.ifEmpty { listOfNotNull(latest) }
+        } else {
+            listOfNotNull(latest)
+        }
+        val triggerBatchText = triggerBatch.joinToString(" ") { it.content }
         val latestText = latest?.content.orEmpty()
-        val lower = combinedText.lowercase()
+        val triggerLower = triggerBatchText.lowercase()
         val latestLower = latestText.lowercase()
 
-        val isUrgentKeyword = URGENT_KEYWORDS.any { lower.contains(it) }
+        val isUrgentKeyword = URGENT_KEYWORDS.any { triggerLower.contains(it) }
         val isCancelKeyword = CANCEL_KEYWORDS.any { latestLower.contains(it) }
         val isRoutineReminder = ROUTINE_REMINDER_KEYWORDS.any { latestLower.contains(it) } && !isUrgentKeyword
         val matchedProfileKeyword = request.userProfile.keywords()
-            .firstOrNull { kw -> lower.contains(kw.lowercase()) }
+            .firstOrNull { kw -> triggerLower.contains(kw.lowercase()) }
         val watchKeywords = request.watchIntent
             .split('、', ',', '，', ';', '；', '\n', ' ', '的', '是', '否', '要', '了', '吗')
             .map { it.trim().lowercase() }
             .filter { it.length >= 2 }
-        val matchedWatchIntent = watchKeywords.firstOrNull { lower.contains(it) }
+        val matchedWatchIntent = watchKeywords.firstOrNull { triggerLower.contains(it) }
 
         val (requiresUser, risk, urgency, status) = when {
             request.appliedStrategy == PolicyStrategy.ALWAYS_WAKE ->

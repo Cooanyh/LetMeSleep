@@ -39,17 +39,19 @@ class DecisionValidator {
         if (response.eventRevision != request.eventRevision) {
             errors.add("eventRevision 已过期或与请求不一致")
         }
-        if (response.confidence !in 0.0..1.0) {
+        if (response.confidence.isNaN() || response.confidence !in 0.0..1.0) {
             errors.add("confidence 超出 [0, 1] 范围")
         }
         if (response.reason.isBlank()) {
             errors.add("reason 不能为空")
         }
-        val normalizedResponse = if (response.reason.length > 400) {
-            response.copy(reason = response.reason.trim().take(397) + "...")
-        } else {
-            response
+        if (response.uncertainty.any { it.isBlank() }) {
+            errors.add("uncertainty 不能包含空白项")
         }
+        val normalizedResponse = response.copy(
+            reason = if (response.reason.length > 400) response.reason.trim().take(397) + "..." else response.reason.trim(),
+            uncertainty = response.uncertainty.map { it.trim() }.distinct()
+        )
 
         response.estimatedDurationMinutes?.let { dur ->
             if (dur.min < 0 || dur.max < 0 || dur.max > 10080 || dur.min > dur.max) {
@@ -61,8 +63,17 @@ class DecisionValidator {
         if (response.evidenceIds.size != response.evidenceIds.distinct().size) {
             errors.add("evidenceIds 存在重复项")
         }
+        if (response.deadlineEvidenceIds.size != response.deadlineEvidenceIds.distinct().size) {
+            errors.add("deadlineEvidenceIds 存在重复项")
+        }
+        if (response.resolutionEvidenceIds.size != response.resolutionEvidenceIds.distinct().size) {
+            errors.add("resolutionEvidenceIds 存在重复项")
+        }
         if (!validMessageIds.containsAll(response.evidenceIds)) {
             errors.add("evidenceIds 包含未在请求中提供的消息ID")
+        }
+        if (response.requiresUser == TriState.YES && request.messages.isNotEmpty() && response.evidenceIds.isEmpty()) {
+            errors.add("requiresUser=YES 且存在输入消息时必须至少引用一条 evidenceIds")
         }
 
         val candidateEventIds = request.activeEvents.map { it.eventId }.toSet()

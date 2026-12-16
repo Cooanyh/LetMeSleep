@@ -183,7 +183,8 @@ data class EventAnalysisRequest(
     val watchIntent: String = "",
     val allowCloudAi: Boolean = true,
     val sensitivityPreset: String = "BALANCED",
-    val relevantScheduleSummary: String? = null
+    val relevantScheduleSummary: String? = null,
+    val batchMessageIds: Set<String> = emptySet()
 )
 
 data class AiTokenUsage(
