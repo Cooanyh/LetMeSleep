@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.asStateFlow
 data class TestAlarmState(
     val isScheduled: Boolean = false,
     val scheduledAtMillis: Long? = null,
-    val lastStatusMessage: String = "尚未测试"
+    val lastStatusMessage: String = "尚未测试",
+    val hasLockscreenTestProof: Boolean = false,
+    val hasDndProbeTestProof: Boolean = false
 )
 
 class TestAlarmController(private val context: Context) {
@@ -26,7 +28,7 @@ class TestAlarmController(private val context: Context) {
             ?: return Result.failure(IllegalStateException("AlarmManager 不可用"))
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
-            _state.value = TestAlarmState(
+            _state.value = _state.value.copy(
                 isScheduled = false,
                 scheduledAtMillis = null,
                 lastStatusMessage = "无法调度精确闹钟：未授予 SCHEDULE_EXACT_ALARM 权限"
@@ -42,14 +44,15 @@ class TestAlarmController(private val context: Context) {
                 pendingIntent
             )
             AlarmDispatchService.prepareIfNear(context, triggerAt)
-            _state.value = TestAlarmState(
+            _state.value = _state.value.copy(
                 isScheduled = true,
                 scheduledAtMillis = triggerAt,
-                lastStatusMessage = "已设置 ${delaySeconds}s 后测试闹钟（setAlarmClock）"
+                lastStatusMessage = "已设置 ${delaySeconds}s 后测试闹钟（setAlarmClock）",
+                hasLockscreenTestProof = true
             )
             triggerAt
         }.onFailure { err ->
-            _state.value = TestAlarmState(
+            _state.value = _state.value.copy(
                 isScheduled = false,
                 scheduledAtMillis = null,
                 lastStatusMessage = "设置测试闹钟失败：${err.message ?: err.javaClass.simpleName}"
@@ -63,7 +66,7 @@ class TestAlarmController(private val context: Context) {
         alarmManager?.cancel(pi)
         pi.cancel()
         AlarmDispatchService.cancelPrepareIfRunning(context)
-        _state.value = TestAlarmState(
+        _state.value = _state.value.copy(
             isScheduled = false,
             scheduledAtMillis = null,
             lastStatusMessage = "已取消测试闹钟"
@@ -71,10 +74,22 @@ class TestAlarmController(private val context: Context) {
     }
 
     fun markFired() {
-        _state.value = TestAlarmState(
+        _state.value = _state.value.copy(
             isScheduled = false,
             scheduledAtMillis = null,
-            lastStatusMessage = "测试闹钟已触发"
+            lastStatusMessage = "测试闹钟已触发",
+            hasLockscreenTestProof = true
+        )
+    }
+
+    fun markSoundPreviewPlayed() {
+        _state.value = _state.value.copy(hasLockscreenTestProof = true)
+    }
+
+    fun markDndProbeScheduled() {
+        _state.value = _state.value.copy(
+            hasLockscreenTestProof = true,
+            hasDndProbeTestProof = true
         )
     }
 

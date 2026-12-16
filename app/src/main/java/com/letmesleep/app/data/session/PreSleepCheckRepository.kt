@@ -134,10 +134,15 @@ class PreSleepCheckRepository(
         val items = mutableListOf<PreSleepCheckItem>()
         val coveredMessageIds = mutableSetOf<String>()
         val coveredEventIds = mutableSetOf<String>()
+        val coveredMessageFollowUps = mutableSetOf<Pair<String, String>>()
 
         // 1. Evaluate active persistent follow-ups first
         for (fu in activeFollowUps) {
             fu.sourceEventId?.let { coveredEventIds.add(it) }
+            if (fu.sourceEventId == null) {
+                coveredMessageFollowUps.add(fu.conversationId to fu.summary)
+                coveredMessageFollowUps.add(fu.conversationId to fu.title)
+            }
             val sourceMsgs = fu.sourceEventId?.let { eventDao.getEvidenceMessagesForEvent(it) }.orEmpty()
             sourceMsgs.forEach { coveredMessageIds.add(it.id) }
             val evidenceLines = decryptEvidence(sourceMsgs)
@@ -291,6 +296,14 @@ class PreSleepCheckRepository(
                 )
             }
             val latestSnippet = snippets.lastOrNull() ?: continue
+            val redactedLatest = SensitiveTextRedactor.redact(latestSnippet.content).take(80)
+            val candidateTitle = "${conv.displayName} · ${latestSnippet.senderLabel}"
+            if ((convId to redactedLatest) in coveredMessageFollowUps ||
+                (convId to candidateTitle) in coveredMessageFollowUps
+            ) {
+                convMsgs.forEach { coveredMessageIds.add(it.id) }
+                continue
+            }
             val localReq = EventAnalysisRequest(
                 requestId = "presleep-${latestSnippet.messageId}",
                 sessionId = "presleep-check",
@@ -392,19 +405,59 @@ class PreSleepCheckRepository(
     suspend fun markItemHandled(item: PreSleepCheckItem) = withContext(Dispatchers.IO) {
         val now = clock.millis()
         item.followUpId?.let { followUpDao.updateStatus(it, "COMPLETED", now) }
-        item.eventId?.let { evId ->
-            val ev = eventDao.getEventById(evId)
+        val existingEvId = item.eventId
+        if (existingEvId != null) {
+            val ev = eventDao.getEventById(existingEvId)
             if (ev != null) {
                 eventDao.upsertEvent(ev.copy(status = "RESOLVED", updatedAtMillis = now))
+            }
+        } else if (item.rawEvidence.isNotEmpty()) {
+            val lastMsgId = item.rawEvidence.last().messageId
+            val msgSessionId = notificationDao.getMessageById(lastMsgId)?.sessionId
+            val handledEventId = "presleep-handled:$lastMsgId"
+            eventDao.upsertEvent(
+                EventEntity(
+                    id = handledEventId,
+                    sessionId = msgSessionId,
+                    conversationId = item.conversationId,
+                    title = item.title,
+                    status = "RESOLVED",
+                    risk = item.risk,
+                    urgency = "CAN_WAIT",
+                    completionDeadlineAtIso = item.deadlineAtIso,
+                    interventionDeadlineAtIso = null,
+                    estimatedMaxMinutes = item.estimatedMaxMinutes,
+                    revision = 1,
+                    requiresUser = "YES",
+                    reason = "睡前检查已标记处理",
+                    updatedAtMillis = now
+                )
+            )
+            item.rawEvidence.forEach { evLine ->
+                eventDao.insertEvidence(
+                    EventEvidenceEntity(
+                        eventId = handledEventId,
+                        messageId = evLine.messageId,
+                        relationType = "RESOLUTION"
+                    )
+                )
             }
         }
     }
 
     suspend fun promoteToFollowUp(item: PreSleepCheckItem): PersistentFollowUpEntity = withContext(Dispatchers.IO) {
         val now = clock.millis()
+        val resolvedSessionId = item.eventId?.let { eventDao.getEventById(it)?.sessionId }
+            ?: item.rawEvidence.lastOrNull()?.let { notificationDao.getMessageById(it.messageId)?.sessionId }
         val existing = item.followUpId?.let { followUpDao.getById(it) }
             ?: item.eventId?.let { followUpDao.getBySourceEventId(it) }
+            ?: followUpDao.getActive().firstOrNull { fu ->
+                fu.conversationId == item.conversationId &&
+                    fu.title == item.title &&
+                    fu.summary == item.evidenceSummary
+            }
         val entity = existing?.copy(
+            sourceSessionId = existing.sourceSessionId ?: resolvedSessionId,
             title = item.title,
             summary = item.evidenceSummary,
             risk = item.risk,
@@ -415,7 +468,7 @@ class PreSleepCheckRepository(
         ) ?: PersistentFollowUpEntity(
             id = UUID.randomUUID().toString(),
             sourceEventId = item.eventId,
-            sourceSessionId = null,
+            sourceSessionId = resolvedSessionId,
             conversationId = item.conversationId,
             conversationLabel = item.sourceLabel,
             title = item.title,

@@ -1,0 +1,1921 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 4,
+    "identityHash": "d314edbb2073cb29c162fbc30899cbb5",
+    "entities": [
+      {
+        "tableName": "rest_sessions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `mode` TEXT NOT NULL, `guardMode` TEXT NOT NULL, `startAtMillis` INTEGER NOT NULL, `plannedEndAtMillis` INTEGER, `actualEndAtMillis` INTEGER, `state` TEXT NOT NULL, `policySnapshotJson` TEXT NOT NULL, `health` TEXT NOT NULL, `watchIntentSnapshot` TEXT, `watchIntentOneTime` INTEGER NOT NULL, `aiRequestCount` INTEGER NOT NULL, `aiSuccessCount` INTEGER NOT NULL, `aiFailureCount` INTEGER NOT NULL, `aiTimeoutCount` INTEGER NOT NULL, `aiRetryCount` INTEGER NOT NULL, `aiFallbackCount` INTEGER NOT NULL, `aiPromptTokens` INTEGER, `aiCompletionTokens` INTEGER, `aiTotalTokens` INTEGER, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mode",
+            "columnName": "mode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "guardMode",
+            "columnName": "guardMode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startAtMillis",
+            "columnName": "startAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "plannedEndAtMillis",
+            "columnName": "plannedEndAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "actualEndAtMillis",
+            "columnName": "actualEndAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "policySnapshotJson",
+            "columnName": "policySnapshotJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "health",
+            "columnName": "health",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "watchIntentSnapshot",
+            "columnName": "watchIntentSnapshot",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "watchIntentOneTime",
+            "columnName": "watchIntentOneTime",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "aiRequestCount",
+            "columnName": "aiRequestCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "aiSuccessCount",
+            "columnName": "aiSuccessCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "aiFailureCount",
+            "columnName": "aiFailureCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "aiTimeoutCount",
+            "columnName": "aiTimeoutCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "aiRetryCount",
+            "columnName": "aiRetryCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "aiFallbackCount",
+            "columnName": "aiFallbackCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "aiPromptTokens",
+            "columnName": "aiPromptTokens",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "aiCompletionTokens",
+            "columnName": "aiCompletionTokens",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "aiTotalTokens",
+            "columnName": "aiTotalTokens",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_rest_sessions_state_startAtMillis",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "startAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_rest_sessions_state_startAtMillis` ON `${TABLE_NAME}` (`state`, `startAtMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "notification_records",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `packageName` TEXT NOT NULL, `notificationKey` TEXT NOT NULL, `postedAtMillis` INTEGER NOT NULL, `visibility` TEXT NOT NULL, `parserVersion` TEXT NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "packageName",
+            "columnName": "packageName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "notificationKey",
+            "columnName": "notificationKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "postedAtMillis",
+            "columnName": "postedAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "visibility",
+            "columnName": "visibility",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "parserVersion",
+            "columnName": "parserVersion",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_notification_records_notificationKey_postedAtMillis",
+            "unique": false,
+            "columnNames": [
+              "notificationKey",
+              "postedAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_notification_records_notificationKey_postedAtMillis` ON `${TABLE_NAME}` (`notificationKey`, `postedAtMillis`)"
+          },
+          {
+            "name": "index_notification_records_packageName_postedAtMillis",
+            "unique": false,
+            "columnNames": [
+              "packageName",
+              "postedAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_notification_records_packageName_postedAtMillis` ON `${TABLE_NAME}` (`packageName`, `postedAtMillis`)"
+          },
+          {
+            "name": "index_notification_records_postedAtMillis",
+            "unique": false,
+            "columnNames": [
+              "postedAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_notification_records_postedAtMillis` ON `${TABLE_NAME}` (`postedAtMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "conversations",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `app` TEXT NOT NULL, `conversationKey` TEXT NOT NULL, `type` TEXT NOT NULL, `displayName` TEXT NOT NULL, `identityConfidence` TEXT NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "app",
+            "columnName": "app",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conversationKey",
+            "columnName": "conversationKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "type",
+            "columnName": "type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "displayName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "identityConfidence",
+            "columnName": "identityConfidence",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_conversations_app_conversationKey",
+            "unique": true,
+            "columnNames": [
+              "app",
+              "conversationKey"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_conversations_app_conversationKey` ON `${TABLE_NAME}` (`app`, `conversationKey`)"
+          },
+          {
+            "name": "index_conversations_app_displayName_identityConfidence",
+            "unique": false,
+            "columnNames": [
+              "app",
+              "displayName",
+              "identityConfidence"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_conversations_app_displayName_identityConfidence` ON `${TABLE_NAME}` (`app`, `displayName`, `identityConfidence`)"
+          }
+        ]
+      },
+      {
+        "tableName": "sender_aliases",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `conversationId` TEXT NOT NULL, `senderKey` TEXT NOT NULL, `displayName` TEXT NOT NULL, `identityConfidence` TEXT NOT NULL, `userConfirmed` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversationId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "senderKey",
+            "columnName": "senderKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "displayName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "identityConfidence",
+            "columnName": "identityConfidence",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "userConfirmed",
+            "columnName": "userConfirmed",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_sender_aliases_conversationId_senderKey",
+            "unique": true,
+            "columnNames": [
+              "conversationId",
+              "senderKey"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_sender_aliases_conversationId_senderKey` ON `${TABLE_NAME}` (`conversationId`, `senderKey`)"
+          }
+        ]
+      },
+      {
+        "tableName": "messages",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sessionId` TEXT, `notificationRecordId` TEXT NOT NULL, `conversationId` TEXT NOT NULL, `senderId` TEXT, `senderLabel` TEXT NOT NULL, `contentEncrypted` TEXT NOT NULL, `visibility` TEXT NOT NULL, `receivedAtMillis` INTEGER NOT NULL, `fingerprint` TEXT NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sessionId",
+            "columnName": "sessionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "notificationRecordId",
+            "columnName": "notificationRecordId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversationId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "senderId",
+            "columnName": "senderId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "senderLabel",
+            "columnName": "senderLabel",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contentEncrypted",
+            "columnName": "contentEncrypted",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "visibility",
+            "columnName": "visibility",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "receivedAtMillis",
+            "columnName": "receivedAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fingerprint",
+            "columnName": "fingerprint",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_messages_conversationId_receivedAtMillis",
+            "unique": false,
+            "columnNames": [
+              "conversationId",
+              "receivedAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_messages_conversationId_receivedAtMillis` ON `${TABLE_NAME}` (`conversationId`, `receivedAtMillis`)"
+          },
+          {
+            "name": "index_messages_fingerprint",
+            "unique": false,
+            "columnNames": [
+              "fingerprint"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_messages_fingerprint` ON `${TABLE_NAME}` (`fingerprint`)"
+          },
+          {
+            "name": "index_messages_sessionId",
+            "unique": false,
+            "columnNames": [
+              "sessionId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_messages_sessionId` ON `${TABLE_NAME}` (`sessionId`)"
+          },
+          {
+            "name": "index_messages_receivedAtMillis",
+            "unique": false,
+            "columnNames": [
+              "receivedAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_messages_receivedAtMillis` ON `${TABLE_NAME}` (`receivedAtMillis`)"
+          },
+          {
+            "name": "index_messages_sessionId_receivedAtMillis",
+            "unique": false,
+            "columnNames": [
+              "sessionId",
+              "receivedAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_messages_sessionId_receivedAtMillis` ON `${TABLE_NAME}` (`sessionId`, `receivedAtMillis`)"
+          },
+          {
+            "name": "index_messages_fingerprint_receivedAtMillis",
+            "unique": false,
+            "columnNames": [
+              "fingerprint",
+              "receivedAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_messages_fingerprint_receivedAtMillis` ON `${TABLE_NAME}` (`fingerprint`, `receivedAtMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "source_policies",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `scopeType` TEXT NOT NULL, `scopeId` TEXT NOT NULL, `mode` TEXT NOT NULL, `strategy` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scopeType",
+            "columnName": "scopeType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scopeId",
+            "columnName": "scopeId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mode",
+            "columnName": "mode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "strategy",
+            "columnName": "strategy",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "enabled",
+            "columnName": "enabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMillis",
+            "columnName": "updatedAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_source_policies_scopeType_scopeId_mode",
+            "unique": true,
+            "columnNames": [
+              "scopeType",
+              "scopeId",
+              "mode"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_source_policies_scopeType_scopeId_mode` ON `${TABLE_NAME}` (`scopeType`, `scopeId`, `mode`)"
+          }
+        ]
+      },
+      {
+        "tableName": "events",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sessionId` TEXT, `conversationId` TEXT NOT NULL, `title` TEXT NOT NULL, `status` TEXT NOT NULL, `risk` TEXT NOT NULL, `urgency` TEXT NOT NULL, `completionDeadlineAtIso` TEXT, `interventionDeadlineAtIso` TEXT, `estimatedMaxMinutes` INTEGER, `revision` INTEGER NOT NULL, `requiresUser` TEXT NOT NULL, `reason` TEXT NOT NULL, `updatedAtMillis` INTEGER NOT NULL, `matchedWatchIntent` INTEGER NOT NULL, `watchIntentEvidence` TEXT, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sessionId",
+            "columnName": "sessionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversationId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "risk",
+            "columnName": "risk",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "urgency",
+            "columnName": "urgency",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "completionDeadlineAtIso",
+            "columnName": "completionDeadlineAtIso",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "interventionDeadlineAtIso",
+            "columnName": "interventionDeadlineAtIso",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "estimatedMaxMinutes",
+            "columnName": "estimatedMaxMinutes",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "revision",
+            "columnName": "revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "requiresUser",
+            "columnName": "requiresUser",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "reason",
+            "columnName": "reason",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMillis",
+            "columnName": "updatedAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "matchedWatchIntent",
+            "columnName": "matchedWatchIntent",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "watchIntentEvidence",
+            "columnName": "watchIntentEvidence",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_events_sessionId_status",
+            "unique": false,
+            "columnNames": [
+              "sessionId",
+              "status"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_events_sessionId_status` ON `${TABLE_NAME}` (`sessionId`, `status`)"
+          },
+          {
+            "name": "index_events_sessionId_conversationId_status_updatedAtMillis",
+            "unique": false,
+            "columnNames": [
+              "sessionId",
+              "conversationId",
+              "status",
+              "updatedAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_events_sessionId_conversationId_status_updatedAtMillis` ON `${TABLE_NAME}` (`sessionId`, `conversationId`, `status`, `updatedAtMillis`)"
+          },
+          {
+            "name": "index_events_conversationId_status_updatedAtMillis",
+            "unique": false,
+            "columnNames": [
+              "conversationId",
+              "status",
+              "updatedAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_events_conversationId_status_updatedAtMillis` ON `${TABLE_NAME}` (`conversationId`, `status`, `updatedAtMillis`)"
+          },
+          {
+            "name": "index_events_sessionId_updatedAtMillis",
+            "unique": false,
+            "columnNames": [
+              "sessionId",
+              "updatedAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_events_sessionId_updatedAtMillis` ON `${TABLE_NAME}` (`sessionId`, `updatedAtMillis`)"
+          },
+          {
+            "name": "index_events_updatedAtMillis",
+            "unique": false,
+            "columnNames": [
+              "updatedAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_events_updatedAtMillis` ON `${TABLE_NAME}` (`updatedAtMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "event_evidences",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`eventId` TEXT NOT NULL, `messageId` TEXT NOT NULL, `relationType` TEXT NOT NULL, PRIMARY KEY(`eventId`, `messageId`), FOREIGN KEY(`eventId`) REFERENCES `events`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "eventId",
+            "columnName": "eventId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "messageId",
+            "columnName": "messageId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "relationType",
+            "columnName": "relationType",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "eventId",
+            "messageId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_event_evidences_messageId",
+            "unique": false,
+            "columnNames": [
+              "messageId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_event_evidences_messageId` ON `${TABLE_NAME}` (`messageId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "events",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "eventId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "decision_logs",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `requestId` TEXT NOT NULL, `sessionId` TEXT, `eventId` TEXT NOT NULL, `eventRevision` INTEGER NOT NULL, `model` TEXT NOT NULL, `outcome` TEXT NOT NULL, `reason` TEXT NOT NULL, `validationStatus` TEXT NOT NULL, `action` TEXT NOT NULL, `targetWakeAtMillis` INTEGER, `createdAtMillis` INTEGER NOT NULL, `promptTokens` INTEGER, `completionTokens` INTEGER, `totalTokens` INTEGER, `latencyMillis` INTEGER, `retryCount` INTEGER NOT NULL, `isTimeout` INTEGER NOT NULL, `isRateLimited429` INTEGER NOT NULL, `isStructuredFailure` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "requestId",
+            "columnName": "requestId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sessionId",
+            "columnName": "sessionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "eventId",
+            "columnName": "eventId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "eventRevision",
+            "columnName": "eventRevision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "model",
+            "columnName": "model",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome",
+            "columnName": "outcome",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "reason",
+            "columnName": "reason",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "validationStatus",
+            "columnName": "validationStatus",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "action",
+            "columnName": "action",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetWakeAtMillis",
+            "columnName": "targetWakeAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "createdAtMillis",
+            "columnName": "createdAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "promptTokens",
+            "columnName": "promptTokens",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "completionTokens",
+            "columnName": "completionTokens",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "totalTokens",
+            "columnName": "totalTokens",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "latencyMillis",
+            "columnName": "latencyMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "retryCount",
+            "columnName": "retryCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isTimeout",
+            "columnName": "isTimeout",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isRateLimited429",
+            "columnName": "isRateLimited429",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isStructuredFailure",
+            "columnName": "isStructuredFailure",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_decision_logs_eventId_createdAtMillis",
+            "unique": false,
+            "columnNames": [
+              "eventId",
+              "createdAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_decision_logs_eventId_createdAtMillis` ON `${TABLE_NAME}` (`eventId`, `createdAtMillis`)"
+          },
+          {
+            "name": "index_decision_logs_sessionId_createdAtMillis",
+            "unique": false,
+            "columnNames": [
+              "sessionId",
+              "createdAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_decision_logs_sessionId_createdAtMillis` ON `${TABLE_NAME}` (`sessionId`, `createdAtMillis`)"
+          },
+          {
+            "name": "index_decision_logs_createdAtMillis",
+            "unique": false,
+            "columnNames": [
+              "createdAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_decision_logs_createdAtMillis` ON `${TABLE_NAME}` (`createdAtMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "wake_plans",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sessionId` TEXT NOT NULL, `eventId` TEXT, `planType` TEXT NOT NULL, `revision` INTEGER NOT NULL, `targetAtMillis` INTEGER NOT NULL, `latestSafeWakeAtMillis` INTEGER, `state` TEXT NOT NULL, `alarmIdentity` TEXT NOT NULL, `title` TEXT NOT NULL, `reason` TEXT NOT NULL, `repeatCount` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sessionId",
+            "columnName": "sessionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "eventId",
+            "columnName": "eventId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "planType",
+            "columnName": "planType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "revision",
+            "columnName": "revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetAtMillis",
+            "columnName": "targetAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "latestSafeWakeAtMillis",
+            "columnName": "latestSafeWakeAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "alarmIdentity",
+            "columnName": "alarmIdentity",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "reason",
+            "columnName": "reason",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "repeatCount",
+            "columnName": "repeatCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_wake_plans_sessionId_state",
+            "unique": false,
+            "columnNames": [
+              "sessionId",
+              "state"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_wake_plans_sessionId_state` ON `${TABLE_NAME}` (`sessionId`, `state`)"
+          },
+          {
+            "name": "index_wake_plans_eventId",
+            "unique": false,
+            "columnNames": [
+              "eventId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_wake_plans_eventId` ON `${TABLE_NAME}` (`eventId`)"
+          },
+          {
+            "name": "index_wake_plans_state_targetAtMillis",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "targetAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_wake_plans_state_targetAtMillis` ON `${TABLE_NAME}` (`state`, `targetAtMillis`)"
+          },
+          {
+            "name": "index_wake_plans_sessionId_targetAtMillis",
+            "unique": false,
+            "columnNames": [
+              "sessionId",
+              "targetAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_wake_plans_sessionId_targetAtMillis` ON `${TABLE_NAME}` (`sessionId`, `targetAtMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "outbox_operations",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `operation` TEXT NOT NULL, `payload` TEXT NOT NULL, `state` TEXT NOT NULL, `attempts` INTEGER NOT NULL, `lastError` TEXT, `createdAtMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "operation",
+            "columnName": "operation",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "payload",
+            "columnName": "payload",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attempts",
+            "columnName": "attempts",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastError",
+            "columnName": "lastError",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAtMillis",
+            "columnName": "createdAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_outbox_operations_state_createdAtMillis",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "createdAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_outbox_operations_state_createdAtMillis` ON `${TABLE_NAME}` (`state`, `createdAtMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "coverage_gaps",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sessionId` TEXT, `startAtMillis` INTEGER NOT NULL, `endAtMillis` INTEGER, `cause` TEXT NOT NULL, `severity` TEXT NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sessionId",
+            "columnName": "sessionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "startAtMillis",
+            "columnName": "startAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endAtMillis",
+            "columnName": "endAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "cause",
+            "columnName": "cause",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "severity",
+            "columnName": "severity",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_coverage_gaps_startAtMillis",
+            "unique": false,
+            "columnNames": [
+              "startAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_coverage_gaps_startAtMillis` ON `${TABLE_NAME}` (`startAtMillis`)"
+          },
+          {
+            "name": "index_coverage_gaps_sessionId_startAtMillis",
+            "unique": false,
+            "columnNames": [
+              "sessionId",
+              "startAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_coverage_gaps_sessionId_startAtMillis` ON `${TABLE_NAME}` (`sessionId`, `startAtMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "analysis_tasks",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`messageId` TEXT NOT NULL, `sessionId` TEXT, `conversationId` TEXT NOT NULL, `state` TEXT NOT NULL, `priority` INTEGER NOT NULL, `attempts` INTEGER NOT NULL, `lastError` TEXT, `createdAtMillis` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL, `nextRetryAtMillis` INTEGER, `mergedIntoMessageId` TEXT, PRIMARY KEY(`messageId`))",
+        "fields": [
+          {
+            "fieldPath": "messageId",
+            "columnName": "messageId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sessionId",
+            "columnName": "sessionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversationId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "priority",
+            "columnName": "priority",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attempts",
+            "columnName": "attempts",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastError",
+            "columnName": "lastError",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAtMillis",
+            "columnName": "createdAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMillis",
+            "columnName": "updatedAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nextRetryAtMillis",
+            "columnName": "nextRetryAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "mergedIntoMessageId",
+            "columnName": "mergedIntoMessageId",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "messageId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_analysis_tasks_state_createdAtMillis",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "createdAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_analysis_tasks_state_createdAtMillis` ON `${TABLE_NAME}` (`state`, `createdAtMillis`)"
+          },
+          {
+            "name": "index_analysis_tasks_conversationId_state",
+            "unique": false,
+            "columnNames": [
+              "conversationId",
+              "state"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_analysis_tasks_conversationId_state` ON `${TABLE_NAME}` (`conversationId`, `state`)"
+          },
+          {
+            "name": "index_analysis_tasks_state_nextRetryAtMillis_priority_createdAtMillis",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "nextRetryAtMillis",
+              "priority",
+              "createdAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_analysis_tasks_state_nextRetryAtMillis_priority_createdAtMillis` ON `${TABLE_NAME}` (`state`, `nextRetryAtMillis`, `priority`, `createdAtMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "alarm_execution_records",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sessionId` TEXT, `planId` TEXT NOT NULL, `revision` INTEGER NOT NULL, `planType` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL, `targetAtMillis` INTEGER NOT NULL, `scheduleSuccess` INTEGER, `callbackArrivedAtMillis` INTEGER, `foregroundServiceStartedAtMillis` INTEGER, `audioStartedAtMillis` INTEGER, `audioFailureReason` TEXT, `screenStateAtTrigger` TEXT NOT NULL, `ringingActivityShownAtMillis` INTEGER, `userStoppedAtMillis` INTEGER, `actualDelayMillis` INTEGER, `status` TEXT NOT NULL, `terminationReason` TEXT, `updatedAtMillis` INTEGER NOT NULL, `scheduledAtMillis` INTEGER, `audioRequestedAtMillis` INTEGER, `observableAudioStarted` INTEGER, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sessionId",
+            "columnName": "sessionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "planId",
+            "columnName": "planId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "revision",
+            "columnName": "revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "planType",
+            "columnName": "planType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtMillis",
+            "columnName": "createdAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetAtMillis",
+            "columnName": "targetAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scheduleSuccess",
+            "columnName": "scheduleSuccess",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "callbackArrivedAtMillis",
+            "columnName": "callbackArrivedAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "foregroundServiceStartedAtMillis",
+            "columnName": "foregroundServiceStartedAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "audioStartedAtMillis",
+            "columnName": "audioStartedAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "audioFailureReason",
+            "columnName": "audioFailureReason",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "screenStateAtTrigger",
+            "columnName": "screenStateAtTrigger",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ringingActivityShownAtMillis",
+            "columnName": "ringingActivityShownAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "userStoppedAtMillis",
+            "columnName": "userStoppedAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "actualDelayMillis",
+            "columnName": "actualDelayMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "terminationReason",
+            "columnName": "terminationReason",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "updatedAtMillis",
+            "columnName": "updatedAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scheduledAtMillis",
+            "columnName": "scheduledAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "audioRequestedAtMillis",
+            "columnName": "audioRequestedAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "observableAudioStarted",
+            "columnName": "observableAudioStarted",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_alarm_execution_records_sessionId_createdAtMillis",
+            "unique": false,
+            "columnNames": [
+              "sessionId",
+              "createdAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_alarm_execution_records_sessionId_createdAtMillis` ON `${TABLE_NAME}` (`sessionId`, `createdAtMillis`)"
+          },
+          {
+            "name": "index_alarm_execution_records_planId_revision",
+            "unique": true,
+            "columnNames": [
+              "planId",
+              "revision"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_alarm_execution_records_planId_revision` ON `${TABLE_NAME}` (`planId`, `revision`)"
+          },
+          {
+            "name": "index_alarm_execution_records_updatedAtMillis",
+            "unique": false,
+            "columnNames": [
+              "updatedAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_alarm_execution_records_updatedAtMillis` ON `${TABLE_NAME}` (`updatedAtMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "persistent_followups",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sourceEventId` TEXT, `sourceSessionId` TEXT, `conversationId` TEXT NOT NULL, `conversationLabel` TEXT NOT NULL, `title` TEXT NOT NULL, `summary` TEXT NOT NULL, `risk` TEXT NOT NULL, `deadlineAtIso` TEXT, `deadlineAtMillis` INTEGER, `estimatedMaxMinutes` INTEGER, `status` TEXT NOT NULL, `lastEvaluatedSessionId` TEXT, `lastEvaluationNote` TEXT, `createdAtMillis` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceEventId",
+            "columnName": "sourceEventId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "sourceSessionId",
+            "columnName": "sourceSessionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversationId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conversationLabel",
+            "columnName": "conversationLabel",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "summary",
+            "columnName": "summary",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "risk",
+            "columnName": "risk",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deadlineAtIso",
+            "columnName": "deadlineAtIso",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "deadlineAtMillis",
+            "columnName": "deadlineAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "estimatedMaxMinutes",
+            "columnName": "estimatedMaxMinutes",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastEvaluatedSessionId",
+            "columnName": "lastEvaluatedSessionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastEvaluationNote",
+            "columnName": "lastEvaluationNote",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAtMillis",
+            "columnName": "createdAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMillis",
+            "columnName": "updatedAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_persistent_followups_status_deadlineAtMillis",
+            "unique": false,
+            "columnNames": [
+              "status",
+              "deadlineAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_persistent_followups_status_deadlineAtMillis` ON `${TABLE_NAME}` (`status`, `deadlineAtMillis`)"
+          },
+          {
+            "name": "index_persistent_followups_sourceEventId",
+            "unique": false,
+            "columnNames": [
+              "sourceEventId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_persistent_followups_sourceEventId` ON `${TABLE_NAME}` (`sourceEventId`)"
+          },
+          {
+            "name": "index_persistent_followups_conversationId_status",
+            "unique": false,
+            "columnNames": [
+              "conversationId",
+              "status"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_persistent_followups_conversationId_status` ON `${TABLE_NAME}` (`conversationId`, `status`)"
+          }
+        ]
+      },
+      {
+        "tableName": "briefing_issues",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sessionId` TEXT NOT NULL, `issueNumber` INTEGER NOT NULL, `publicationDateIso` TEXT NOT NULL, `yearMonth` TEXT NOT NULL, `restMode` TEXT NOT NULL, `editionLabel` TEXT NOT NULL, `greetingText` TEXT NOT NULL, `restStartAtMillis` INTEGER NOT NULL, `restEndAtMillis` INTEGER NOT NULL, `generatedAtMillis` INTEGER NOT NULL, `generationState` TEXT NOT NULL, `generationSource` TEXT NOT NULL, `contentEncrypted` TEXT NOT NULL, `isBookmarked` INTEGER NOT NULL, `isRead` INTEGER NOT NULL, `autoPresentedAtMillis` INTEGER, `scrollAnchorIndex` INTEGER NOT NULL, `generationRevision` INTEGER NOT NULL, `lastError` TEXT, `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`sessionId`))",
+        "fields": [
+          {
+            "fieldPath": "sessionId",
+            "columnName": "sessionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "issueNumber",
+            "columnName": "issueNumber",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "publicationDateIso",
+            "columnName": "publicationDateIso",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "yearMonth",
+            "columnName": "yearMonth",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "restMode",
+            "columnName": "restMode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "editionLabel",
+            "columnName": "editionLabel",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "greetingText",
+            "columnName": "greetingText",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "restStartAtMillis",
+            "columnName": "restStartAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "restEndAtMillis",
+            "columnName": "restEndAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "generatedAtMillis",
+            "columnName": "generatedAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "generationState",
+            "columnName": "generationState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "generationSource",
+            "columnName": "generationSource",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contentEncrypted",
+            "columnName": "contentEncrypted",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isBookmarked",
+            "columnName": "isBookmarked",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isRead",
+            "columnName": "isRead",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "autoPresentedAtMillis",
+            "columnName": "autoPresentedAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "scrollAnchorIndex",
+            "columnName": "scrollAnchorIndex",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "generationRevision",
+            "columnName": "generationRevision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastError",
+            "columnName": "lastError",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "updatedAtMillis",
+            "columnName": "updatedAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "sessionId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_briefing_issues_issueNumber",
+            "unique": true,
+            "columnNames": [
+              "issueNumber"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_briefing_issues_issueNumber` ON `${TABLE_NAME}` (`issueNumber`)"
+          },
+          {
+            "name": "index_briefing_issues_publicationDateIso_restEndAtMillis",
+            "unique": false,
+            "columnNames": [
+              "publicationDateIso",
+              "restEndAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_briefing_issues_publicationDateIso_restEndAtMillis` ON `${TABLE_NAME}` (`publicationDateIso`, `restEndAtMillis`)"
+          },
+          {
+            "name": "index_briefing_issues_yearMonth_restEndAtMillis",
+            "unique": false,
+            "columnNames": [
+              "yearMonth",
+              "restEndAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_briefing_issues_yearMonth_restEndAtMillis` ON `${TABLE_NAME}` (`yearMonth`, `restEndAtMillis`)"
+          },
+          {
+            "name": "index_briefing_issues_restEndAtMillis",
+            "unique": false,
+            "columnNames": [
+              "restEndAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_briefing_issues_restEndAtMillis` ON `${TABLE_NAME}` (`restEndAtMillis`)"
+          },
+          {
+            "name": "index_briefing_issues_isBookmarked_restEndAtMillis",
+            "unique": false,
+            "columnNames": [
+              "isBookmarked",
+              "restEndAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_briefing_issues_isBookmarked_restEndAtMillis` ON `${TABLE_NAME}` (`isBookmarked`, `restEndAtMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "briefing_bookmarks",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sessionId` TEXT NOT NULL, `articleId` TEXT NOT NULL, `articleTitleEncrypted` TEXT NOT NULL, `category` TEXT NOT NULL, `isBookmarked` INTEGER NOT NULL, `isRead` INTEGER NOT NULL, `isHandled` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sessionId",
+            "columnName": "sessionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "articleId",
+            "columnName": "articleId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "articleTitleEncrypted",
+            "columnName": "articleTitleEncrypted",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "category",
+            "columnName": "category",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isBookmarked",
+            "columnName": "isBookmarked",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isRead",
+            "columnName": "isRead",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isHandled",
+            "columnName": "isHandled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMillis",
+            "columnName": "updatedAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_briefing_bookmarks_sessionId",
+            "unique": false,
+            "columnNames": [
+              "sessionId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_briefing_bookmarks_sessionId` ON `${TABLE_NAME}` (`sessionId`)"
+          },
+          {
+            "name": "index_briefing_bookmarks_isBookmarked_updatedAtMillis",
+            "unique": false,
+            "columnNames": [
+              "isBookmarked",
+              "updatedAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_briefing_bookmarks_isBookmarked_updatedAtMillis` ON `${TABLE_NAME}` (`isBookmarked`, `updatedAtMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "briefing_generation_tasks",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sessionId` TEXT NOT NULL, `state` TEXT NOT NULL, `generationRevision` INTEGER NOT NULL, `allowAiRetry` INTEGER NOT NULL, `attempts` INTEGER NOT NULL, `lastError` TEXT, `createdAtMillis` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`sessionId`))",
+        "fields": [
+          {
+            "fieldPath": "sessionId",
+            "columnName": "sessionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "generationRevision",
+            "columnName": "generationRevision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "allowAiRetry",
+            "columnName": "allowAiRetry",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attempts",
+            "columnName": "attempts",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastError",
+            "columnName": "lastError",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAtMillis",
+            "columnName": "createdAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMillis",
+            "columnName": "updatedAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "sessionId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_briefing_generation_tasks_state_updatedAtMillis",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "updatedAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_briefing_generation_tasks_state_updatedAtMillis` ON `${TABLE_NAME}` (`state`, `updatedAtMillis`)"
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd314edbb2073cb29c162fbc30899cbb5')"
+    ]
+  }
+}

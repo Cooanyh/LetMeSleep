@@ -99,6 +99,30 @@ class GuardFeedbackRepository(context: Context) {
         prefs.edit().putString(KEY_SUGGESTION_LOGS, json.encodeToString(updated)).apply()
     }
 
+    @Synchronized
+    fun purgeOlderThan(cutoffMillis: Long) {
+        val keptRecords = _records.value.filter { it.createdAtMillis >= cutoffMillis }
+        val keptLogs = _suggestionLogs.value.filter { it.updatedAtMillis >= cutoffMillis }
+        if (keptRecords.size != _records.value.size || keptLogs.size != _suggestionLogs.value.size) {
+            _records.value = keptRecords
+            _suggestionLogs.value = keptLogs
+            prefs.edit()
+                .putString(KEY_RECORDS, json.encodeToString(keptRecords))
+                .putString(KEY_SUGGESTION_LOGS, json.encodeToString(keptLogs))
+                .apply()
+        }
+    }
+
+    @Synchronized
+    fun clearAll() {
+        _records.value = emptyList()
+        _suggestionLogs.value = emptyList()
+        prefs.edit()
+            .remove(KEY_RECORDS)
+            .remove(KEY_SUGGESTION_LOGS)
+            .apply()
+    }
+
     private fun loadRecords(): List<WakeFeedbackRecord> {
         val raw = prefs.getString(KEY_RECORDS, null) ?: return emptyList()
         return runCatching { json.decodeFromString<List<WakeFeedbackRecord>>(raw) }.getOrDefault(emptyList())

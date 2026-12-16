@@ -23,6 +23,7 @@ data class AppSettings(
     val aiApiKeyEncrypted: String = "",
     val aiTimeoutSeconds: Int = 20,
     val aiCloudConsentGranted: Boolean = false,
+    val aiConsentBaseUrl: String = "",
     val nightPrepMinutes: Int = 15,
     val nightBufferMinutes: Int = 15,
     val napPrepMinutes: Int = 5,
@@ -46,27 +47,41 @@ data class AppSettings(
     val guardSensitivityPreset: String = "BALANCED",
     val redactSensitiveBeforeAi: Boolean = true,
     val privacyLevel: String = "STANDARD", // STANDARD | STRICT | LOCAL_ONLY
-    val captureOnlyDuringRest: Boolean = false,
+    val captureOnlyDuringRest: Boolean = true,
     val hideContentOnLockscreen: Boolean = false,
     val aiBlockedConversationIds: Set<String> = emptySet(),
     val maxAiCallsPerSession: Int = 30,
     val aiInputPricePerMillion: Double? = null,
     val aiOutputPricePerMillion: Double? = null,
-    val aiPriceCurrency: String = "CNY"
+    val aiPriceCurrency: String = "CNY",
+    val dndCallAllowMode: String = "ANYONE",
+    val dndAllowRepeatCallers: Boolean = true,
+    val briefingThemeMode: String = "FOLLOW_SYSTEM", // FOLLOW_SYSTEM | DAY_PAPER | NIGHT_INK
+    val briefingReadingMode: String = "STANDARD", // QUICK | STANDARD | DEEP
+    val aiBriefingCloudConsentGranted: Boolean = false,
+    val lastBriefingIssueNumber: Int = 0
 )
 
 class AppSettingsRepository(private val context: Context) {
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        val storedBaseUrl = prefs[KEY_AI_BASE_URL] ?: ""
+        val storedConsent = prefs[KEY_AI_CONSENT] ?: false
+        val storedConsentUrl = prefs[KEY_AI_CONSENT_BASE_URL] ?: ""
+        val effectiveConsent = storedConsent && (
+            storedConsentUrl.isBlank() ||
+                normalizeConsentBaseUrl(storedBaseUrl) == storedConsentUrl
+            )
         AppSettings(
             listenWeChat = prefs[KEY_LISTEN_WECHAT] ?: true,
             listenQq = prefs[KEY_LISTEN_QQ] ?: true,
             listenOther = prefs[KEY_LISTEN_OTHER] ?: false,
-            aiBaseUrl = prefs[KEY_AI_BASE_URL] ?: "",
+            aiBaseUrl = storedBaseUrl,
             aiModel = prefs[KEY_AI_MODEL] ?: "gpt-4o-mini",
             aiApiKeyEncrypted = prefs[KEY_AI_API_KEY_ENC] ?: "",
             aiTimeoutSeconds = prefs[KEY_AI_TIMEOUT] ?: 20,
-            aiCloudConsentGranted = prefs[KEY_AI_CONSENT] ?: false,
+            aiCloudConsentGranted = effectiveConsent,
+            aiConsentBaseUrl = storedConsentUrl,
             nightPrepMinutes = prefs[KEY_NIGHT_PREP] ?: 15,
             nightBufferMinutes = prefs[KEY_NIGHT_BUFFER] ?: 15,
             napPrepMinutes = prefs[KEY_NAP_PREP] ?: 5,
@@ -90,13 +105,19 @@ class AppSettingsRepository(private val context: Context) {
             guardSensitivityPreset = prefs[KEY_GUARD_SENSITIVITY] ?: "BALANCED",
             redactSensitiveBeforeAi = prefs[KEY_REDACT_BEFORE_AI] ?: true,
             privacyLevel = prefs[KEY_PRIVACY_LEVEL] ?: "STANDARD",
-            captureOnlyDuringRest = prefs[KEY_CAPTURE_ONLY_DURING_REST] ?: false,
+            captureOnlyDuringRest = prefs[KEY_CAPTURE_ONLY_DURING_REST] ?: true,
             hideContentOnLockscreen = prefs[KEY_HIDE_ON_LOCKSCREEN] ?: false,
             aiBlockedConversationIds = prefs[KEY_AI_BLOCKED_CONV_IDS] ?: emptySet(),
             maxAiCallsPerSession = (prefs[KEY_MAX_AI_CALLS_PER_SESSION] ?: 30).coerceIn(1, 200),
             aiInputPricePerMillion = prefs[KEY_AI_INPUT_PRICE_PER_M]?.takeIf { it >= 0.0 },
             aiOutputPricePerMillion = prefs[KEY_AI_OUTPUT_PRICE_PER_M]?.takeIf { it >= 0.0 },
-            aiPriceCurrency = prefs[KEY_AI_PRICE_CURRENCY] ?: "CNY"
+            aiPriceCurrency = prefs[KEY_AI_PRICE_CURRENCY] ?: "CNY",
+            dndCallAllowMode = prefs[KEY_DND_CALL_ALLOW_MODE] ?: "ANYONE",
+            dndAllowRepeatCallers = prefs[KEY_DND_ALLOW_REPEAT_CALLERS] ?: true,
+            briefingThemeMode = prefs[KEY_BRIEFING_THEME_MODE] ?: "FOLLOW_SYSTEM",
+            briefingReadingMode = prefs[KEY_BRIEFING_READING_MODE] ?: "STANDARD",
+            aiBriefingCloudConsentGranted = prefs[KEY_AI_BRIEFING_CLOUD_CONSENT] ?: false,
+            lastBriefingIssueNumber = (prefs[KEY_LAST_BRIEFING_ISSUE_NUMBER] ?: 0).coerceAtLeast(0)
         )
     }
 
@@ -113,16 +134,29 @@ class AppSettingsRepository(private val context: Context) {
         model: String,
         apiKeyEncrypted: String?,
         timeoutSeconds: Int,
-        consentGranted: Boolean
+        consentGranted: Boolean,
+        consentConfirmedForBaseUrl: String? = null
     ) {
         context.dataStore.edit { prefs ->
+            val normalizedTarget = normalizeConsentBaseUrl(baseUrl)
+            val prevConsentUrl = prefs[KEY_AI_CONSENT_BASE_URL] ?: ""
+            val urlChangedWithoutReconsent = prevConsentUrl.isNotBlank() &&
+                normalizedTarget != prevConsentUrl &&
+                normalizeConsentBaseUrl(consentConfirmedForBaseUrl.orEmpty()) != normalizedTarget
+            val finalConsent = if (urlChangedWithoutReconsent) false else consentGranted
+
             prefs[KEY_AI_BASE_URL] = baseUrl.trim()
             prefs[KEY_AI_MODEL] = model.trim()
             if (apiKeyEncrypted != null) {
                 prefs[KEY_AI_API_KEY_ENC] = apiKeyEncrypted
             }
             prefs[KEY_AI_TIMEOUT] = timeoutSeconds.coerceIn(5, 60)
-            prefs[KEY_AI_CONSENT] = consentGranted
+            prefs[KEY_AI_CONSENT] = finalConsent
+            if (finalConsent && normalizedTarget.isNotBlank()) {
+                prefs[KEY_AI_CONSENT_BASE_URL] = normalizedTarget
+            } else {
+                prefs.remove(KEY_AI_CONSENT_BASE_URL)
+            }
         }
     }
 
@@ -230,6 +264,9 @@ class AppSettingsRepository(private val context: Context) {
             hideOnLockscreen?.let { prefs[KEY_HIDE_ON_LOCKSCREEN] = it }
             privacyLevel?.let { prefs[KEY_PRIVACY_LEVEL] = it }
         }
+        hideOnLockscreen?.let {
+            com.letmesleep.app.data.alarm.AlarmChannels.setLockscreenContentHidden(context, it)
+        }
     }
 
     suspend fun updateMaxAiCallsPerSession(maxCalls: Int) {
@@ -285,12 +322,47 @@ class AppSettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateDndCallPolicy(allowMode: String? = null, allowRepeatCallers: Boolean? = null) {
+        context.dataStore.edit { prefs ->
+            allowMode?.let { prefs[KEY_DND_CALL_ALLOW_MODE] = it }
+            allowRepeatCallers?.let { prefs[KEY_DND_ALLOW_REPEAT_CALLERS] = it }
+        }
+    }
+
     suspend fun invalidateAlarmVerifications() {
         context.dataStore.edit { prefs ->
             prefs[KEY_LOCKSCREEN_ALARM_VERIFIED_AT] = 0L
             prefs[KEY_DND_ALARM_VERIFIED_AT] = 0L
             prefs[KEY_VERIFICATION_FINGERPRINT] = ""
         }
+    }
+
+    suspend fun updateBriefingThemeMode(mode: String) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_BRIEFING_THEME_MODE] = mode
+        }
+    }
+
+    suspend fun updateBriefingReadingMode(mode: String) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_BRIEFING_READING_MODE] = mode
+        }
+    }
+
+    suspend fun updateAiBriefingCloudConsent(granted: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_AI_BRIEFING_CLOUD_CONSENT] = granted
+        }
+    }
+
+    suspend fun allocateNextIssueNumber(dbMaxIssueNumber: Int): Int {
+        var allocated = 1
+        context.dataStore.edit { prefs ->
+            val currentFloor = prefs[KEY_LAST_BRIEFING_ISSUE_NUMBER] ?: 0
+            allocated = maxOf(currentFloor, dbMaxIssueNumber) + 1
+            prefs[KEY_LAST_BRIEFING_ISSUE_NUMBER] = allocated
+        }
+        return allocated
     }
 
     companion object {
@@ -302,6 +374,7 @@ class AppSettingsRepository(private val context: Context) {
         private val KEY_AI_API_KEY_ENC = stringPreferencesKey("ai_api_key_enc")
         private val KEY_AI_TIMEOUT = intPreferencesKey("ai_timeout_sec")
         private val KEY_AI_CONSENT = booleanPreferencesKey("ai_consent")
+        private val KEY_AI_CONSENT_BASE_URL = stringPreferencesKey("ai_consent_base_url")
         private val KEY_NIGHT_PREP = intPreferencesKey("night_prep_min")
         private val KEY_NIGHT_BUFFER = intPreferencesKey("night_buffer_min")
         private val KEY_NAP_PREP = intPreferencesKey("nap_prep_min")
@@ -332,5 +405,22 @@ class AppSettingsRepository(private val context: Context) {
         private val KEY_AI_INPUT_PRICE_PER_M = doublePreferencesKey("ai_input_price_per_million")
         private val KEY_AI_OUTPUT_PRICE_PER_M = doublePreferencesKey("ai_output_price_per_million")
         private val KEY_AI_PRICE_CURRENCY = stringPreferencesKey("ai_price_currency")
+        private val KEY_DND_CALL_ALLOW_MODE = stringPreferencesKey("dnd_call_allow_mode")
+        private val KEY_DND_ALLOW_REPEAT_CALLERS = booleanPreferencesKey("dnd_allow_repeat_callers")
+        private val KEY_BRIEFING_THEME_MODE = stringPreferencesKey("briefing_theme_mode")
+        private val KEY_BRIEFING_READING_MODE = stringPreferencesKey("briefing_reading_mode")
+        private val KEY_AI_BRIEFING_CLOUD_CONSENT = booleanPreferencesKey("ai_briefing_cloud_consent")
+        private val KEY_LAST_BRIEFING_ISSUE_NUMBER = intPreferencesKey("last_briefing_issue_number")
+
+        fun normalizeConsentBaseUrl(raw: String): String {
+            val trimmed = raw.trim().trimEnd('/')
+            if (trimmed.isEmpty()) return ""
+            val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+            return withScheme.removeSuffix("/chat/completions").removeSuffix("/models").trimEnd('/')
+        }
     }
 }

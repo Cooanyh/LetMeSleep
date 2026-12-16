@@ -9,7 +9,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class LetMeSleepApp : Application() {
@@ -24,8 +26,17 @@ class LetMeSleepApp : Application() {
         container = AppContainer(this)
         appScope.launch { recoverMonitoring("process") }
         appScope.launch {
-            container.aiProvider.refreshConfiguredStatus(container.settingsRepository.settings.first())
-            container.dataRetentionManager.purgeExpiredData()
+            val initialSettings = container.settingsRepository.settings.first()
+            com.letmesleep.app.data.alarm.AlarmChannels.setLockscreenContentHidden(
+                this@LetMeSleepApp,
+                initialSettings.hideContentOnLockscreen
+            )
+            container.aiProvider.refreshConfiguredStatus(initialSettings)
+            runCatching { container.dataRetentionManager.purgeExpiredData() }
+            while (isActive) {
+                delay(RETENTION_CHECK_INTERVAL_MILLIS)
+                runCatching { container.dataRetentionManager.purgeExpiredData() }
+            }
         }
     }
 
@@ -38,9 +49,14 @@ class LetMeSleepApp : Application() {
         if (requested) {
             withTimeoutOrNull(2_000L) { container.listenerConnectionTracker.isConnected.first { it } }
         }
+        val after = diagnostics.inspectNotificationListener()
+        if (after == ListenerConnectionState.CONNECTED) {
+            runCatching { container.database.coverageGapDao().closeOpenGaps(System.currentTimeMillis()) }
+        }
         container.restSessionManager.reconcileOnStartupOrSystemChange()
         container.messageAnalysisDispatcher.recoverPendingTasks()
-        Log.i("GuardRecovery", "source=$source before=$before requested=$requested after=${diagnostics.inspectNotificationListener()}")
+        container.briefingGenerationManager.recoverPendingOrMissingIssues()
+        Log.i("GuardRecovery", "source=$source before=$before requested=$requested after=$after")
     }
 
     fun onMonitoringDisconnected() {
@@ -57,5 +73,9 @@ class LetMeSleepApp : Application() {
                 }
             }
         }
+    }
+
+    companion object {
+        private const val RETENTION_CHECK_INTERVAL_MILLIS = 6L * 60L * 60L * 1000L
     }
 }

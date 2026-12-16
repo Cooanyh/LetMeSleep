@@ -23,9 +23,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CoverageGapEntity::class,
         AnalysisTaskEntity::class,
         AlarmExecutionRecordEntity::class,
-        PersistentFollowUpEntity::class
+        PersistentFollowUpEntity::class,
+        BriefingIssueEntity::class,
+        BriefingBookmarkEntity::class,
+        BriefingGenerationTaskEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class LetMeSleepDatabase : RoomDatabase() {
@@ -38,6 +41,7 @@ abstract class LetMeSleepDatabase : RoomDatabase() {
     abstract fun analysisTaskDao(): AnalysisTaskDao
     abstract fun alarmExecutionDao(): AlarmExecutionDao
     abstract fun persistentFollowUpDao(): PersistentFollowUpDao
+    abstract fun briefingDao(): BriefingDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -190,12 +194,82 @@ abstract class LetMeSleepDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS briefing_issues (
+                        sessionId TEXT NOT NULL PRIMARY KEY,
+                        issueNumber INTEGER NOT NULL,
+                        publicationDateIso TEXT NOT NULL,
+                        yearMonth TEXT NOT NULL,
+                        restMode TEXT NOT NULL,
+                        editionLabel TEXT NOT NULL,
+                        greetingText TEXT NOT NULL,
+                        restStartAtMillis INTEGER NOT NULL,
+                        restEndAtMillis INTEGER NOT NULL,
+                        generatedAtMillis INTEGER NOT NULL,
+                        generationState TEXT NOT NULL,
+                        generationSource TEXT NOT NULL,
+                        contentEncrypted TEXT NOT NULL,
+                        isBookmarked INTEGER NOT NULL DEFAULT 0,
+                        isRead INTEGER NOT NULL DEFAULT 0,
+                        autoPresentedAtMillis INTEGER,
+                        scrollAnchorIndex INTEGER NOT NULL DEFAULT 0,
+                        generationRevision INTEGER NOT NULL DEFAULT 1,
+                        lastError TEXT,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_briefing_issues_issueNumber ON briefing_issues(issueNumber)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_briefing_issues_publicationDateIso_restEndAtMillis ON briefing_issues(publicationDateIso, restEndAtMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_briefing_issues_yearMonth_restEndAtMillis ON briefing_issues(yearMonth, restEndAtMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_briefing_issues_restEndAtMillis ON briefing_issues(restEndAtMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_briefing_issues_isBookmarked_restEndAtMillis ON briefing_issues(isBookmarked, restEndAtMillis)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS briefing_bookmarks (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        sessionId TEXT NOT NULL,
+                        articleId TEXT NOT NULL,
+                        articleTitleEncrypted TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        isBookmarked INTEGER NOT NULL DEFAULT 0,
+                        isRead INTEGER NOT NULL DEFAULT 0,
+                        isHandled INTEGER NOT NULL DEFAULT 0,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_briefing_bookmarks_sessionId ON briefing_bookmarks(sessionId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_briefing_bookmarks_isBookmarked_updatedAtMillis ON briefing_bookmarks(isBookmarked, updatedAtMillis)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS briefing_generation_tasks (
+                        sessionId TEXT NOT NULL PRIMARY KEY,
+                        state TEXT NOT NULL,
+                        generationRevision INTEGER NOT NULL DEFAULT 1,
+                        allowAiRetry INTEGER NOT NULL DEFAULT 1,
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        lastError TEXT,
+                        createdAtMillis INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_briefing_generation_tasks_state_updatedAtMillis ON briefing_generation_tasks(state, updatedAtMillis)")
+            }
+        }
+
         fun build(context: Context): LetMeSleepDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 LetMeSleepDatabase::class.java,
                 "letmesleep.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
         }
     }
 }
