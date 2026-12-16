@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.letmesleep.app.AppContainer
 import com.letmesleep.app.AppSubpage
+import com.letmesleep.app.BuildConfig
 import com.letmesleep.app.data.ai.AiProviderPresets
 import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.domain.analysis.UserProfileContext
@@ -204,7 +205,7 @@ fun SettingsScreen(
                     icon = Icons.Default.Info,
                     iconTint = colors.labelSecondary,
                     title = "关于与安全声明",
-                    valueText = "v0.2.0",
+                    valueText = "v${BuildConfig.VERSION_NAME}",
                     showChevron = true,
                     onClick = { onOpenSubpage(AppSubpage.SettingsAbout) }
                 )
