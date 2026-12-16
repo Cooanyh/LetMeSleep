@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.letmesleep.app.AppContainer
+import com.letmesleep.app.BuildConfig
 import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.domain.analysis.ActiveEventSummary
 import com.letmesleep.app.domain.analysis.ContextMessageSnippet
@@ -675,7 +676,7 @@ fun SettingsAboutSubpage(
                         icon = Icons.Default.Shield,
                         iconTint = colors.sleepIndigo,
                         title = "我要睡觉 · LetMeSleep",
-                        valueText = "v0.2.0-mvp"
+                        valueText = "v${BuildConfig.VERSION_NAME}"
                     )
                     IosInsetDivider()
                     IosSettingsRow(

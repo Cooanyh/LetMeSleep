@@ -40,4 +40,4 @@ LetMeSleep_MVP_DevKit_v0.2/
 
 ## 注意
 
-本包是产品和工程规范；实际 MVP 代码、最新构建/单元测试结果与真机验收状态以 [doc/progress.md](../doc/progress.md) 和 [DEVICE_TEST_CHECKLIST.md](docs/qa/DEVICE_TEST_CHECKLIST.md) 为准（当前版本 `0.2.0-mvp`，Room 数据库 `v3`）。所有 Android 平台能力与夜间/小憩真机稳定性以清单中实际实测项为准，未执行项保持 `NOT EXECUTED`。
+本包是产品和工程规范；实际代码、最新构建/单元测试结果与真机验收状态以 [doc/progress.md](doc/progress.md) 和 [DEVICE_TEST_CHECKLIST.md](docs/qa/DEVICE_TEST_CHECKLIST.md) 为准（当前应用版本 `0.3.0`，Room 数据库 `v4`）。所有 Android 平台能力与夜间/小憩真机稳定性以清单中实际实测项为准，未执行项保持 `NOT EXECUTED`。
