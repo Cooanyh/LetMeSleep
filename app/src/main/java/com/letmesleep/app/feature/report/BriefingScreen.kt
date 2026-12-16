@@ -1,1278 +1,809 @@
 package com.letmesleep.app.feature.report
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.Rule
-import androidx.compose.material.icons.filled.Alarm
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.NightsStay
-import androidx.compose.material.icons.filled.NotificationsOff
-import androidx.compose.material.icons.filled.PriorityHigh
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.letmesleep.app.AppContainer
-import com.letmesleep.app.data.db.CoverageGapEntity
-import com.letmesleep.app.data.db.DecisionLogEntity
 import com.letmesleep.app.data.db.EventEntity
-import com.letmesleep.app.data.db.SourcePolicyEntity
 import com.letmesleep.app.data.feedback.FeedbackReasonCode
-import com.letmesleep.app.data.feedback.FeedbackSuggestionActionLog
-import com.letmesleep.app.data.feedback.SuggestionDecisionState
 import com.letmesleep.app.data.feedback.WakeFeedbackType
 import com.letmesleep.app.data.settings.AppSettings
-import com.letmesleep.app.domain.analysis.AiQualityDashboardCalculator
-import com.letmesleep.app.domain.analysis.AiQualityDashboardSnapshot
-import com.letmesleep.app.domain.analysis.GuardHealthReport
-import com.letmesleep.app.domain.analysis.GuardHealthReportBuilder
-import com.letmesleep.app.domain.policy.FeedbackRuleSuggestionEngine
-import com.letmesleep.app.domain.policy.PolicyModeScope
-import com.letmesleep.app.domain.policy.PolicyScopeType
-import com.letmesleep.app.domain.policy.PolicyStrategy
-import com.letmesleep.app.domain.policy.RuleSuggestionKind
-import kotlinx.coroutines.launch
-import java.util.UUID
-import com.letmesleep.app.ui.components.AnimatedIntCounter
-import com.letmesleep.app.ui.components.CompactStatusBadge
-import com.letmesleep.app.ui.components.IosGroupedSection
-import com.letmesleep.app.ui.components.IosInsetDivider
-import com.letmesleep.app.ui.components.IosSettingsRow
-import com.letmesleep.app.ui.components.NocturneGlassCard
-import com.letmesleep.app.ui.components.NocturneQuickChip
-import com.letmesleep.app.ui.components.RotatingChevron
+import com.letmesleep.app.domain.briefing.BriefingArticle
+import com.letmesleep.app.domain.briefing.BriefingEditionResolver
+import com.letmesleep.app.domain.briefing.BriefingIssue
+import com.letmesleep.app.domain.briefing.BriefingReadingMode
+import com.letmesleep.app.domain.briefing.BriefingThemeMode
 import com.letmesleep.app.ui.components.UiFormatters
-import com.letmesleep.app.ui.theme.IosPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
+import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
 
-private data class EvidencePreviewItem(
+internal data class NewspaperEvidenceItem(
+    val messageId: String,
+    val sourceAppLabel: String,
+    val conversationName: String,
     val senderLabel: String,
     val content: String,
+    val visibilityLabel: String,
     val timeLabel: String
 )
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+internal data class ArticleDetailRequest(
+    val title: String,
+    val category: String,
+    val sourceLabel: String,
+    val articleId: String,
+    val conversationId: String?,
+    val eventIds: List<String>,
+    val evidenceIds: List<String>,
+    val paragraphs: List<String> = emptyList(),
+    val latestStatus: String? = null,
+    val nextAction: String? = null,
+    val deadlineLabel: String? = null,
+    val uncertainties: List<String> = emptyList(),
+    val isCancelledOrResolved: Boolean = false,
+    val totalRelatedCount: Int = evidenceIds.size,
+    val purgedCount: Int = 0,
+    val preRestCount: Int = 0,
+    val isFollowUpArticle: Boolean = false,
+    val followUpId: String? = null,
+    val priorIssueNumber: Int? = null,
+    val priorSessionId: String? = null,
+    val guardDecisionSummary: String? = null,
+    val evidenceAttributionNote: String? = null
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BriefingScreen(
     container: AppContainer,
+    targetSessionId: String?,
+    onSelectSessionId: (String?) -> Unit,
+    onOpenArchive: (String?) -> Unit,
+    onOpenAudit: (String?) -> Unit,
+    onImmersiveNavHiddenChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val recentSessions by remember(container) {
-        container.database.restSessionDao().observeRecentSessions(20)
-    }.collectAsState(initial = emptyList())
-
-    var selectedSessionId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(recentSessions) {
-        if (selectedSessionId == null || recentSessions.none { it.id == selectedSessionId }) {
-            selectedSessionId = recentSessions.firstOrNull()?.id
-        }
-    }
-
-    val activeDisplaySession = remember(recentSessions, selectedSessionId) {
-        recentSessions.firstOrNull { it.id == selectedSessionId } ?: recentSessions.firstOrNull()
-    }
-    val activeSessionId = activeDisplaySession?.id
-
-    val sessionMessages by remember(container, activeSessionId) {
-        activeSessionId?.let { container.database.notificationDao().observeMessagesForSession(it) }
-            ?: flowOf(emptyList())
-    }.collectAsState(initial = emptyList())
-
-    val events by remember(container, activeSessionId) {
-        activeSessionId?.let { container.database.eventDao().observeEventsForSession(it) }
-            ?: flowOf(emptyList())
-    }.collectAsState(initial = emptyList())
-
-    val decisions by remember(container, activeSessionId) {
-        activeSessionId?.let { container.database.eventDao().observeDecisionsForSession(it) }
-            ?: flowOf(emptyList())
-    }.collectAsState(initial = emptyList())
-
-    val gaps by remember(container, activeSessionId) {
-        activeSessionId?.let { container.database.coverageGapDao().observeForSession(it) }
-            ?: flowOf(emptyList())
-    }.collectAsState(initial = emptyList())
-
-    val alarmExecutions by remember(container, activeSessionId) {
-        activeSessionId?.let { container.database.alarmExecutionDao().observeForSession(it) }
-            ?: flowOf(emptyList())
-    }.collectAsState(initial = emptyList())
-
-    val watchIntentMatches = remember(events) {
-        events.filter { it.matchedWatchIntent }
-    }
-
-    val latestDecisionByEvent = remember(decisions) {
-        decisions.groupBy { it.eventId }.mapValues { (_, list) -> list.first() }
-    }
-
-    val actionableEvents = remember(events, latestDecisionByEvent) {
-        events.filter { ev ->
-            val dec = latestDecisionByEvent[ev.id]
-            ev.requiresUser == "YES" ||
-                ev.risk in setOf("CRITICAL", "HIGH", "MEDIUM") ||
-                (dec != null && dec.action.contains("WAKE") && !dec.action.contains("IGNORE"))
-        }
-    }
-    val mutedEvents = remember(events, actionableEvents) {
-        val actionIds = actionableEvents.map { it.id }.toSet()
-        events.filter { it.id !in actionIds }
-    }
-    val wakeTriggeredCount = remember(decisions) {
-        decisions.count { it.action == "WAKE_IMMEDIATE" || it.action == "SCHEDULE_WAKE" }
-    }
-
-    var selectedEvent by remember { mutableStateOf<EventEntity?>(null) }
-    var selectedDecision by remember { mutableStateOf<DecisionLogEntity?>(null) }
-    var selectedGap by remember { mutableStateOf<CoverageGapEntity?>(null) }
-    var expandDecisionLogs by remember { mutableStateOf(false) }
-
     val scope = rememberCoroutineScope()
     val settings by container.settingsRepository.settings.collectAsState(initial = AppSettings())
+    val themeMode = remember(settings.briefingThemeMode) {
+        BriefingThemeMode.fromName(settings.briefingThemeMode)
+    }
+    val readingMode = remember(settings.briefingReadingMode) {
+        BriefingReadingMode.fromName(settings.briefingReadingMode)
+    }
+
+    val issuesState by produceState<List<BriefingIssue>?>(initialValue = null, container) {
+        container.briefingRepository.observeAllIssues().collect { value = it }
+    }
+    val allIssues = issuesState.orEmpty()
+
+    val todayDateIso = remember(allIssues.firstOrNull()?.restEndAtMillis) {
+        BriefingEditionResolver.formatPublicationDateIso(System.currentTimeMillis(), ZoneId.systemDefault())
+    }
+
+    val defaultIssue = remember(allIssues, todayDateIso) {
+        allIssues.firstOrNull { it.publicationDateIso == todayDateIso } ?: allIssues.firstOrNull()
+    }
+
+    var targetResolutionDone by remember(targetSessionId) {
+        mutableStateOf(targetSessionId.isNullOrBlank())
+    }
+
+    val targetedIssue = remember(allIssues, targetSessionId) {
+        targetSessionId?.takeIf { it.isNotBlank() }?.let { sid ->
+            allIssues.firstOrNull { it.sessionId == sid }
+        }
+    }
+
+    val activeIssue = remember(targetedIssue, targetSessionId, defaultIssue) {
+        if (!targetSessionId.isNullOrBlank()) {
+            targetedIssue
+        } else {
+            defaultIssue
+        }
+    }
+
+    val isTargetMissing = remember(issuesState, targetSessionId, targetedIssue, targetResolutionDone) {
+        issuesState != null &&
+            !targetSessionId.isNullOrBlank() &&
+            targetedIssue == null &&
+            targetResolutionDone
+    }
+
+    var showSamplePreview by rememberSaveable { mutableStateOf(false) }
+    val displayIssue = if (showSamplePreview) {
+        remember { BriefingPreviewFixtures.fullNightIssue() }
+    } else {
+        activeIssue
+    }
+
+    val isHistoricalDefault = remember(displayIssue, targetSessionId, todayDateIso) {
+        displayIssue != null &&
+            targetSessionId.isNullOrBlank() &&
+            displayIssue.publicationDateIso != todayDateIso
+    }
+
+    // Ensure targeted session generates local edition immediately if missing
+    LaunchedEffect(targetSessionId) {
+        val sid = targetSessionId?.takeIf { it.isNotBlank() }
+        if (sid == null) {
+            targetResolutionDone = true
+            return@LaunchedEffect
+        }
+        targetResolutionDone = false
+        val existing = withContext(Dispatchers.IO) { container.briefingRepository.getIssue(sid) }
+        if (existing == null) {
+            container.briefingGenerationManager.generateLocalEdition(sid, markAiPending = false)
+        }
+        container.briefingRepository.markRead(sid, isRead = true)
+        container.briefingRepository.markAutoPresented(sid)
+        targetResolutionDone = true
+    }
+
+    // Mark current displayed issue as read & auto-presented once viewed and clear transient detail sheets
+    LaunchedEffect(displayIssue?.sessionId) {
+        val sid = displayIssue?.takeIf { !it.isSyntheticPreview }?.sessionId
+        if (sid != null) {
+            container.briefingRepository.markRead(sid, isRead = true)
+            container.briefingRepository.markAutoPresented(sid)
+        }
+    }
+
+    val bookmarks by remember(container, displayIssue?.sessionId) {
+        val sid = displayIssue?.takeIf { !it.isSyntheticPreview }?.sessionId
+        if (sid != null) container.briefingRepository.observeBookmarksForSession(sid) else flowOf(emptyMap())
+    }.collectAsState(initial = emptyMap())
+
+    val sessionEvents by remember(container, displayIssue?.sessionId) {
+        val sid = displayIssue?.takeIf { !it.isSyntheticPreview }?.sessionId
+        if (sid != null) container.database.eventDao().observeEventsForSession(sid) else flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+
+    val handledEventIds = remember(sessionEvents) {
+        sessionEvents.filter { it.status in setOf("RESOLVED", "CANCELLED") }.map { it.id }.toSet()
+    }
+
+    val allFollowUps by remember(container) {
+        container.database.persistentFollowUpDao().observeAll()
+    }.collectAsState(initial = emptyList())
+    val activeFollowUps = remember(allFollowUps) {
+        allFollowUps.filter { it.status == "ACTIVE" }
+    }
+    val activeFollowUpEventIds = remember(activeFollowUps) {
+        activeFollowUps.mapNotNull { it.sourceEventId }.toSet()
+    }
+    val activeFollowUpIdByEventId = remember(activeFollowUps) {
+        activeFollowUps.mapNotNull { fu -> fu.sourceEventId?.let { eid -> eid to fu.id } }.toMap()
+    }
+    val activeFollowUpIdSet = remember(activeFollowUps) {
+        activeFollowUps.map { it.id }.toSet()
+    }
+    val issueNumberBySessionId = remember(allIssues) {
+        allIssues.associate { it.sessionId to it.issueNumber }
+    }
+    val laterFollowUpTargets = remember(allFollowUps, issueNumberBySessionId, displayIssue?.sessionId) {
+        val currentSid = displayIssue?.sessionId ?: return@remember emptyMap()
+        allFollowUps.mapNotNull { fu ->
+            val srcEv = fu.sourceEventId ?: return@mapNotNull null
+            val laterSid = fu.lastEvaluatedSessionId ?: return@mapNotNull null
+            if (fu.sourceSessionId == currentSid &&
+                laterSid != currentSid &&
+                laterSid in issueNumberBySessionId
+            ) {
+                srcEv to (laterSid to issueNumberBySessionId[laterSid])
+            } else null
+        }.toMap()
+    }
+
+    val canUpgradeWithAi = remember(settings) {
+        settings.privacyLevel != "LOCAL_ONLY" &&
+            settings.aiCloudConsentGranted &&
+            settings.aiBriefingCloudConsentGranted &&
+            settings.aiBaseUrl.isNotBlank() &&
+            settings.aiModel.isNotBlank() &&
+            settings.aiApiKeyEncrypted.isNotBlank()
+    }
+
     val feedbackRecords by container.feedbackRepository.records.collectAsState()
-    val suggestionLogs by container.feedbackRepository.suggestionLogs.collectAsState()
-    val allPolicies by remember(container) { container.database.sourcePolicyDao().observeAll() }.collectAsState(initial = emptyList())
-    val conversations by remember(container) { container.database.notificationDao().observeConversations() }.collectAsState(initial = emptyList())
-    val activeFollowUps by remember(container) { container.database.persistentFollowUpDao().observeActive() }.collectAsState(initial = emptyList())
-    val queueState by container.messageAnalysisDispatcher.queueState.collectAsState()
+    var activeDetail by remember { mutableStateOf<ArticleDetailRequest?>(null) }
+    var detailEvidence by remember { mutableStateOf<List<NewspaperEvidenceItem>>(emptyList()) }
+    var detailEventEntity by remember { mutableStateOf<EventEntity?>(null) }
+    var actionNotice by remember { mutableStateOf("") }
+    var tocEntriesForSheet by remember { mutableStateOf<List<BriefingTocEntry>?>(null) }
+    var showAboutIssueSheet by remember { mutableStateOf(false) }
+    var isImmersiveMode by rememberSaveable { mutableStateOf(false) }
 
-    var feedbackBanner by remember { mutableStateOf("") }
-    var expandHealthReport by remember { mutableStateOf(false) }
-    var healthReport by remember { mutableStateOf<GuardHealthReport?>(null) }
-    var expandStats by remember { mutableStateOf(false) }
-    var aiWindowTab by remember { mutableIntStateOf(0) } // 0=session, 1=7d, 2=30d
-    var aiDashboard by remember { mutableStateOf<AiQualityDashboardSnapshot?>(null) }
-    var statsSummary by remember { mutableStateOf<Map<String, String>?>(null) }
-
-    val convNameMap = remember(conversations) { conversations.associate { it.id to it.displayName } }
-    val convStrategyMap = remember(allPolicies) {
-        allPolicies
-            .filter { it.enabled && it.scopeType == PolicyScopeType.CONVERSATION.name }
-            .mapNotNull { p -> runCatching { p.scopeId to PolicyStrategy.valueOf(p.strategy) }.getOrNull() }
-            .toMap()
-    }
-    val ruleSuggestions = remember(feedbackRecords, suggestionLogs, convNameMap, convStrategyMap) {
-        FeedbackRuleSuggestionEngine.generateSuggestions(
-            records = feedbackRecords,
-            actionLogs = suggestionLogs,
-            conversationNames = convNameMap,
-            currentConversationStrategies = convStrategyMap
-        )
+    LaunchedEffect(displayIssue?.sessionId) {
+        activeDetail = null
+        detailEvidence = emptyList()
+        detailEventEntity = null
+        actionNotice = ""
+        tocEntriesForSheet = null
+        showAboutIssueSheet = false
     }
 
-    LaunchedEffect(expandHealthReport, activeDisplaySession, sessionMessages.size, events.size, decisions.size, gaps.size, alarmExecutions.size, feedbackRecords.size, activeFollowUps.size) {
-        if (!expandHealthReport || activeDisplaySession == null) return@LaunchedEffect
-        healthReport = withContext(Dispatchers.IO) {
-            GuardHealthReportBuilder.build(
-                session = activeDisplaySession,
-                capturedMessageCount = sessionMessages.size,
-                events = events,
-                decisions = decisions,
-                gaps = gaps,
-                alarmExecutions = alarmExecutions,
-                queueSnapshot = queueState,
-                feedbackRecords = feedbackRecords,
-                pendingFollowUpCount = activeFollowUps.size
-            )
-        }
+    BackHandler(enabled = isImmersiveMode) {
+        isImmersiveMode = false
+        onImmersiveNavHiddenChange(false)
     }
-
-    LaunchedEffect(expandStats, aiWindowTab, activeDisplaySession, feedbackRecords.size, recentSessions.size, settings.aiInputPricePerMillion, settings.aiOutputPricePerMillion) {
-        if (!expandStats) return@LaunchedEffect
-        withContext(Dispatchers.IO) {
-            val since30d = System.currentTimeMillis() - 30L * 24L * 3600_000L
-            val sessions30d = container.database.restSessionDao().getSessionsSince(since30d)
-            val decs30d = container.database.eventDao().getDecisionsSince(since30d)
-            aiDashboard = AiQualityDashboardCalculator.calculate(
-                currentSession = activeDisplaySession,
-                recentSessions = sessions30d,
-                recentDecisions = decs30d,
-                inputPricePerMillion = settings.aiInputPricePerMillion,
-                outputPricePerMillion = settings.aiOutputPricePerMillion,
-                currency = settings.aiPriceCurrency
-            )
-
-            val days = if (aiWindowTab == 2) 30 else 7
-            val since = System.currentTimeMillis() - days * 24L * 3600_000L
-            val sessions = sessions30d.filter { it.startAtMillis >= since }
-            val totalMillis = sessions.sumOf {
-                val end = it.actualEndAtMillis ?: System.currentTimeMillis()
-                (end - it.startAtMillis).coerceAtLeast(0L)
-            }
-            val msgCount = container.database.notificationDao().countMessagesSince(since)
-            val decs = decs30d.filter { it.createdAtMillis >= since }
-            val wakeCount = decs.count { it.action == "WAKE_IMMEDIATE" || it.action == "SCHEDULE_WAKE" }
-            val fbRecent = feedbackRecords.filter { it.createdAtMillis >= since }
-            val correctFb = fbRecent.count { it.feedbackType == WakeFeedbackType.CORRECT_WAKE }
-            val falseFb = fbRecent.count { it.feedbackType == WakeFeedbackType.FALSE_WAKE }
-            val missedFb = fbRecent.count { it.feedbackType == WakeFeedbackType.MISSED_WAKE }
-
-            statsSummary = mapOf(
-                "duration" to UiFormatters.formatDurationChinese(totalMillis),
-                "sessions" to "${sessions.size} 次",
-                "messages" to "$msgCount 条",
-                "wakes" to "$wakeCount 次",
-                "feedback" to "准确 $correctFb · 误唤醒 $falseFb · 漏提醒(已反馈) $missedFb"
-            )
-        }
-    }
-
-    val activeEvidenceEventId = selectedEvent?.id ?: selectedDecision?.eventId
-    var evidenceItems by remember { mutableStateOf<List<EvidencePreviewItem>>(emptyList()) }
 
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
-    val clockOnlyFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    val shortChipFmt = remember { SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()) }
 
-    LaunchedEffect(activeEvidenceEventId) {
-        val eid = activeEvidenceEventId
-        if (eid == null) {
-            evidenceItems = emptyList()
-        } else {
-            evidenceItems = withContext(Dispatchers.IO) {
-                var msgs = container.database.eventDao().getEvidenceMessagesForEvent(eid)
-                // Fallback for historical events whose evidence links were cleared by pre-fix REPLACE upserts
-                if (msgs.isEmpty()) {
-                    val ev = selectedEvent ?: container.database.eventDao().getEventById(eid)
-                    if (ev != null) {
-                        val sessionStart = activeDisplaySession?.startAtMillis ?: 0L
-                        msgs = if (sessionStart > 0L) {
-                            container.database.notificationDao()
-                                .getRecentMessagesForConversationSince(ev.conversationId, sessionStart)
-                                .sortedBy { it.receivedAtMillis }
-                        } else {
-                            emptyList()
-                        }
-                        if (msgs.isEmpty()) {
-                            msgs = container.database.notificationDao()
-                                .getRecentMessagesForConversation(ev.conversationId)
-                                .sortedBy { it.receivedAtMillis }
-                        }
-                    }
+    LaunchedEffect(activeDetail, displayIssue?.sessionId) {
+        val req = activeDetail
+        if (req == null) {
+            detailEvidence = emptyList()
+            detailEventEntity = null
+            return@LaunchedEffect
+        }
+        if (displayIssue?.isSyntheticPreview == true) {
+            detailEvidence = syntheticSampleEvidenceForIds(req.evidenceIds)
+            detailEventEntity = null
+            return@LaunchedEffect
+        }
+        withContext(Dispatchers.IO) {
+            val convMap = container.database.notificationDao().getAllConversationsSync().associateBy { it.id }
+            val msgs = if (req.evidenceIds.isNotEmpty()) {
+                container.database.notificationDao().getMessagesByIds(req.evidenceIds)
+            } else if (req.eventIds.isNotEmpty()) {
+                container.database.eventDao().getEvidenceMessagesForEvent(req.eventIds.first())
+            } else {
+                emptyList()
+            }.sortedBy { it.receivedAtMillis }
+
+            detailEvidence = msgs.map { m ->
+                val conv = convMap[m.conversationId]
+                val appLabel = when (conv?.app) {
+                    "WECHAT" -> "微信"
+                    "QQ" -> "QQ"
+                    else -> "通知"
                 }
-                msgs.map { m ->
-                    EvidencePreviewItem(
-                        senderLabel = m.senderLabel,
-                        content = container.cipher.decrypt(m.contentEncrypted) ?: "(无法解密)",
-                        timeLabel = timeFmt.format(Date(m.receivedAtMillis))
-                    )
-                }
+                NewspaperEvidenceItem(
+                    messageId = m.id,
+                    sourceAppLabel = appLabel,
+                    conversationName = conv?.displayName ?: req.sourceLabel,
+                    senderLabel = m.senderLabel,
+                    content = container.cipher.decrypt(m.contentEncrypted) ?: "（无法解密或原文不可用）",
+                    visibilityLabel = UiFormatters.formatVisibilityLabel(m.visibility),
+                    timeLabel = timeFmt.format(Date(m.receivedAtMillis))
+                )
+            }
+            detailEventEntity = req.eventIds.firstOrNull()?.let { eid ->
+                container.database.eventDao().getEventById(eid)
             }
         }
     }
 
-    if (selectedEvent != null) {
-        val ev = selectedEvent!!
-        val latestDecisionForEvent = latestDecisionByEvent[ev.id]
-        val completionFriendly = UiFormatters.formatIsoToFriendlyLocal(ev.completionDeadlineAtIso)
-        val interventionFriendly = UiFormatters.formatIsoToFriendlyLocal(ev.interventionDeadlineAtIso)
+    PillowPostTheme(themeMode = themeMode) {
+        val palette = LocalPillowPostPalette.current
 
-        ModalBottomSheet(
-            onDismissRequest = { selectedEvent = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = IosPalette.DeepNightSurface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+        if (activeDetail != null) {
+            val req = activeDetail!!
+            val sid = displayIssue?.sessionId.orEmpty()
+            val bookmark = bookmarks[req.articleId]
+            val primaryEventId = req.eventIds.firstOrNull()
+            val isHandled = (bookmark?.isHandled == true) ||
+                (primaryEventId != null && primaryEventId in handledEventIds) ||
+                req.isCancelledOrResolved
+            val matchedFollowUpId = req.followUpId?.takeIf { it in activeFollowUpIdSet }
+                ?: primaryEventId?.let { activeFollowUpIdByEventId[it] }
+            val isFollowed = matchedFollowUpId != null
+
+            ModalBottomSheet(
+                onDismissRequest = {
+                    activeDetail = null
+                    actionNotice = ""
+                },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                containerColor = palette.paperElevated
             ) {
-                Text(ev.title, style = MaterialTheme.typography.titleMedium, color = IosPalette.LabelPrimary)
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CompactStatusBadge(
-                        text = UiFormatters.formatRiskLabel(ev.risk),
-                        icon = Icons.Default.Schedule,
-                        color = riskColor(ev.risk)
-                    )
-                    CompactStatusBadge(
-                        text = UiFormatters.formatUrgencyLabel(ev.urgency),
-                        icon = Icons.Default.Alarm,
-                        color = IosPalette.IceBlue
-                    )
-                    CompactStatusBadge(
-                        text = UiFormatters.formatRequiresUser(ev.requiresUser),
-                        icon = Icons.Default.CheckCircle,
-                        color = if (ev.requiresUser == "YES") IosPalette.Amber else IosPalette.Green
-                    )
-                }
-
-                if (latestDecisionForEvent != null) {
-                    NocturneGlassCard(cornerRadiusDp = 16) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text("最终处理结论", style = MaterialTheme.typography.labelMedium, color = IosPalette.IceBlue)
-                            Text(
-                                text = UiFormatters.friendlyDecisionSummary(
-                                    latestDecisionForEvent.action,
-                                    latestDecisionForEvent.targetWakeAtMillis
-                                ),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = IosPalette.LabelPrimary
-                            )
-                        }
-                    }
-                }
-
-                if (completionFriendly != null || interventionFriendly != null || ev.estimatedMaxMinutes != null) {
-                    IosGroupedSection(header = "时间与耗时评估") {
-                        var hasPrev = false
-                        if (completionFriendly != null) {
-                            IosSettingsRow(
-                                title = "任务完成截止",
-                                valueText = completionFriendly,
-                                valueColor = IosPalette.Amber
-                            )
-                            hasPrev = true
-                        }
-                        if (interventionFriendly != null) {
-                            if (hasPrev) IosInsetDivider(startPaddingDp = 16)
-                            IosSettingsRow(
-                                title = "最晚介入时间",
-                                valueText = interventionFriendly,
-                                valueColor = IosPalette.IceBlue
-                            )
-                            hasPrev = true
-                        }
-                        ev.estimatedMaxMinutes?.let { mins ->
-                            if (hasPrev) IosInsetDivider(startPaddingDp = 16)
-                            IosSettingsRow(
-                                title = "预估处理耗时上限",
-                                valueText = "${mins} 分钟"
-                            )
-                        }
-                    }
-                }
-
-                IosGroupedSection(header = "AI 分析依据（完整）") {
-                    Text(
-                        text = UiFormatters.humanizeText(ev.reason).ifBlank { "暂无详细分析依据" },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = IosPalette.LabelPrimary,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-
-                EvidenceSection(evidenceItems = evidenceItems)
-
-                if (ev.status !in setOf("CANCELLED", "RESOLVED")) {
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                val convLabel = convNameMap[ev.conversationId] ?: "会话"
-                                container.preSleepCheckRepository.promoteEventToFollowUp(ev, convLabel)
-                                feedbackBanner = "已加入「持续关注」，后续睡前检查将持续追踪"
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("加入跨天持续关注")
-                    }
-                }
-
-                val existingRecord = feedbackRecords.firstOrNull { it.eventId == ev.id }
-                val currentFeedback = existingRecord?.feedbackType
-                val currentReasonCode = existingRecord?.reasonCode
-                IosGroupedSection(
-                    header = "唤醒效果反馈与细化原因",
-                    footer = feedbackBanner.ifBlank { null }
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            NocturneQuickChip(
-                                label = "应该叫醒",
-                                selected = currentFeedback == WakeFeedbackType.CORRECT_WAKE,
-                                accentColor = IosPalette.Green,
-                                onClick = {
-                                    container.feedbackRepository.recordFeedback(
-                                        eventId = ev.id,
-                                        conversationId = ev.conversationId,
-                                        type = WakeFeedbackType.CORRECT_WAKE,
-                                        eventTitle = ev.title
-                                    )
-                                    feedbackBanner = "已记录：本次唤醒准确"
-                                }
-                            )
-                            NocturneQuickChip(
-                                label = "不该叫醒",
-                                selected = currentFeedback == WakeFeedbackType.FALSE_WAKE,
-                                accentColor = IosPalette.Red,
-                                onClick = {
-                                    container.feedbackRepository.recordFeedback(
-                                        eventId = ev.id,
-                                        conversationId = ev.conversationId,
-                                        type = WakeFeedbackType.FALSE_WAKE,
-                                        reasonCode = currentReasonCode ?: FeedbackReasonCode.OTHER,
-                                        eventTitle = ev.title
-                                    )
-                                    feedbackBanner = "请选择下方具体原因，帮助后续优化"
-                                }
-                            )
-                            NocturneQuickChip(
-                                label = "昨晚漏提醒",
-                                selected = currentFeedback == WakeFeedbackType.MISSED_WAKE,
-                                accentColor = IosPalette.Amber,
-                                onClick = {
-                                    container.feedbackRepository.recordFeedback(
-                                        eventId = ev.id,
-                                        conversationId = ev.conversationId,
-                                        type = WakeFeedbackType.MISSED_WAKE,
-                                        reasonCode = FeedbackReasonCode.SHOULD_HAVE_REMINDED,
-                                        eventTitle = ev.title
-                                    )
-                                    feedbackBanner = "已记录漏提醒样本"
-                                }
-                            )
-                        }
-                        if (currentFeedback == WakeFeedbackType.FALSE_WAKE || currentFeedback == WakeFeedbackType.MISSED_WAKE) {
-                            Text("细化反馈原因", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
-                            val reasonList = if (currentFeedback == WakeFeedbackType.MISSED_WAKE) {
-                                listOf(FeedbackReasonCode.SHOULD_HAVE_REMINDED, FeedbackReasonCode.WRONG_TIME, FeedbackReasonCode.OTHER)
+                ArticleDetailSheetContent(
+                    req = req,
+                    evidence = detailEvidence,
+                    isSynthetic = displayIssue?.isSyntheticPreview == true,
+                    isBookmarked = bookmark?.isBookmarked == true,
+                    isHandled = isHandled,
+                    isFollowed = isFollowed,
+                    feedbackRecords = feedbackRecords,
+                    actionNotice = actionNotice,
+                    palette = palette,
+                    onJumpToPriorIssue = req.priorSessionId?.let { priorSid ->
+                        {
+                            if (displayIssue?.isSyntheticPreview == true || priorSid in issueNumberBySessionId) {
+                                activeDetail = null
+                                actionNotice = ""
+                                onSelectSessionId(priorSid)
                             } else {
-                                FeedbackReasonCode.entries.filter { it != FeedbackReasonCode.SHOULD_HAVE_REMINDED }
-                            }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                reasonList.forEach { code ->
-                                    NocturneQuickChip(
-                                        label = code.label,
-                                        selected = currentReasonCode == code,
-                                        accentColor = IosPalette.IceBlue,
-                                        onClick = {
-                                            container.feedbackRepository.recordFeedback(
-                                                eventId = ev.id,
-                                                conversationId = ev.conversationId,
-                                                type = currentFeedback,
-                                                reasonCode = code,
-                                                eventTitle = ev.title
-                                            )
-                                            feedbackBanner = "已记录细化原因：${code.label}"
-                                        }
-                                    )
-                                }
+                                actionNotice = "对应前期报刊已删除，仅保留当前报道内容"
                             }
                         }
+                    },
+                    onToggleBookmark = {
+                        if (displayIssue?.isSyntheticPreview != true && sid.isNotBlank()) {
+                            scope.launch {
+                                val next = container.briefingRepository.toggleArticleBookmark(
+                                    sessionId = sid,
+                                    articleId = req.articleId,
+                                    articleTitle = req.title,
+                                    category = req.category
+                                )
+                                actionNotice = if (next) "已收藏本篇报道" else "已取消收藏"
+                            }
+                        }
+                    },
+                    onToggleHandled = {
+                        if (displayIssue?.isSyntheticPreview != true && sid.isNotBlank()) {
+                            scope.launch {
+                                val nextHandled = !isHandled
+                                container.briefingRepository.markArticleHandled(
+                                    sessionId = sid,
+                                    articleId = req.articleId,
+                                    articleTitle = req.title,
+                                    category = req.category,
+                                    relatedEventIds = req.eventIds,
+                                    handled = nextHandled
+                                )
+                                actionNotice = if (nextHandled) "已标记为处理完成" else "已恢复为待处理"
+                            }
+                        }
+                    },
+                    onToggleFollowUp = {
+                        if (isFollowed) {
+                            scope.launch {
+                                container.database.persistentFollowUpDao().updateStatus(
+                                    id = matchedFollowUpId,
+                                    status = "CANCELLED",
+                                    updatedAtMillis = System.currentTimeMillis()
+                                )
+                                actionNotice = "已取消持续关注"
+                            }
+                        } else {
+                            val ev = detailEventEntity
+                            if (ev != null) {
+                                scope.launch {
+                                    container.preSleepCheckRepository.promoteEventToFollowUp(ev, req.sourceLabel.ifBlank { "会话" })
+                                    actionNotice = "已加入持续关注"
+                                }
+                            } else {
+                                actionNotice = "仅关联本地事件的报道可加入持续关注"
+                            }
+                        }
+                    },
+                    onSubmitFeedback = { type, reasonCode ->
+                        val eid = primaryEventId ?: req.articleId
+                        val cid = req.conversationId ?: detailEventEntity?.conversationId.orEmpty()
+                        container.feedbackRepository.recordFeedback(
+                            eventId = eid,
+                            conversationId = cid,
+                            type = type,
+                            reasonCode = reasonCode,
+                            eventTitle = req.title
+                        )
+                        actionNotice = when (type) {
+                            WakeFeedbackType.FALSE_WAKE -> "已记录：${reasonCode?.label ?: "判断有误"}"
+                            WakeFeedbackType.MISSED_WAKE -> "已记录漏提醒反馈"
+                            WakeFeedbackType.CORRECT_WAKE -> "已记录确认准确"
+                        }
+                    },
+                    onClose = {
+                        activeDetail = null
+                        actionNotice = ""
                     }
-                }
-
-                Text(
-                    text = "最近更新于 ${timeFmt.format(Date(ev.updatedAtMillis))}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = IosPalette.LabelTertiary
                 )
-                Spacer(modifier = Modifier.height(18.dp))
             }
         }
-    }
 
-    if (selectedDecision != null) {
-        val log = selectedDecision!!
-        val parsed = remember(log.id, log.reason) { UiFormatters.parseDecisionParts(log.reason) }
-        val summary = remember(log.id, log.action, log.targetWakeAtMillis) {
-            UiFormatters.friendlyDecisionSummary(log.action, log.targetWakeAtMillis)
-        }
-
-        ModalBottomSheet(
-            onDismissRequest = { selectedDecision = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = IosPalette.DeepNightSurface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+        if (isTargetMissing && !showSamplePreview) {
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(palette.paperBg)
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.paperSurface, RoundedCornerShape(14.dp))
+                        .border(0.6.dp, palette.ruleHairline, RoundedCornerShape(14.dp))
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("唤醒决策细则", style = MaterialTheme.typography.titleMedium, color = IosPalette.LabelPrimary)
-                    CompactStatusBadge(
-                        text = UiFormatters.formatWakeAction(log.action),
-                        icon = Icons.Default.Alarm,
-                        color = if (log.action.contains("WAKE")) IosPalette.Amber else IosPalette.IceBlue
-                    )
-                }
-
-                NocturneGlassCard(cornerRadiusDp = 16) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text("一句话结论", style = MaterialTheme.typography.labelMedium, color = IosPalette.IceBlue)
-                        Text(
-                            text = summary,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = IosPalette.LabelPrimary
-                        )
-                    }
-                }
-
-                IosGroupedSection(header = "1. AI 为什么这么判断") {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            tint = IosPalette.AccentBlue,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = parsed.aiAnalysis,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = IosPalette.LabelPrimary
-                        )
-                    }
-                }
-
-                IosGroupedSection(header = "2. 唤醒时间怎么算出来的") {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Schedule,
-                            contentDescription = null,
-                            tint = IosPalette.MoonlightGold,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = parsed.wakeCalculation,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = IosPalette.LabelPrimary
-                        )
-                    }
-                }
-
-                IosGroupedSection(header = "3. 命中的来源规则") {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Rule,
-                            contentDescription = null,
-                            tint = IosPalette.Green,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = parsed.policyTrace,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = IosPalette.LabelPrimary
-                        )
-                    }
-                }
-
-                EvidenceSection(evidenceItems = evidenceItems)
-
-                IosGroupedSection(header = "审计记录") {
-                    IosSettingsRow(title = "使用模型", valueText = log.model)
-                    IosInsetDivider(startPaddingDp = 16)
-                    IosSettingsRow(
-                        title = "安全校验",
-                        valueText = UiFormatters.formatValidationStatus(log.validationStatus),
-                        valueColor = if (log.validationStatus == "VALID") IosPalette.Green else IosPalette.Amber
-                    )
-                    IosInsetDivider(startPaddingDp = 16)
-                    IosSettingsRow(title = "记录时间", valueText = timeFmt.format(Date(log.createdAtMillis)))
-                }
-                Spacer(modifier = Modifier.height(18.dp))
-            }
-        }
-    }
-
-    if (selectedGap != null) {
-        val gap = selectedGap!!
-        ModalBottomSheet(
-            onDismissRequest = { selectedGap = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = IosPalette.DeepNightSurface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text("未覆盖与异常降级详情", style = MaterialTheme.typography.titleMedium, color = IosPalette.LabelPrimary)
-                IosGroupedSection(header = "异常说明") {
                     Text(
-                        text = gap.cause,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = IosPalette.LabelPrimary,
-                        modifier = Modifier.padding(16.dp)
+                        text = "未找到指定期数枕边报",
+                        style = PillowPostTypography.articleHeadline,
+                        color = palette.inkPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "该期报纸可能已被手动删除，或对应休息会话尚未产生可归档内容。",
+                        style = PillowPostTypography.bodyCompact,
+                        color = palette.inkSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = "返回最新一期",
+                            style = PillowPostTypography.metadata.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.accentCrimson,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(0.8.dp, palette.accentCrimson, RoundedCornerShape(8.dp))
+                                .clickable { onSelectSessionId(null) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                        Text(
+                            text = "打开档案馆",
+                            style = PillowPostTypography.metadata,
+                            color = palette.inkSecondary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(0.6.dp, palette.ruleHairline, RoundedCornerShape(8.dp))
+                                .clickable { onOpenArchive(null) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+            }
+        } else if (displayIssue == null) {
+            if (issuesState == null || !targetResolutionDone) {
+                Box(
+                    modifier = modifier
+                        .fillMaxSize()
+                        .background(palette.paperBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "正在调阅本期枕边报…",
+                        style = PillowPostTypography.bodyCompact,
+                        color = palette.inkMuted
                     )
                 }
-                IosGroupedSection(header = "时间与等级") {
-                    IosSettingsRow(title = "严重等级", valueText = UiFormatters.formatRiskLabel(gap.severity), valueColor = IosPalette.Red)
-                    IosInsetDivider(startPaddingDp = 16)
-                    IosSettingsRow(title = "发生时间", valueText = timeFmt.format(Date(gap.startAtMillis)))
-                    gap.endAtMillis?.let { end ->
-                        IosInsetDivider(startPaddingDp = 16)
-                        IosSettingsRow(title = "恢复时间", valueText = timeFmt.format(Date(end)))
-                    }
-                }
-                Spacer(modifier = Modifier.height(18.dp))
-            }
-        }
-    }
-
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        item {
-            Column(modifier = Modifier.padding(horizontal = 4.dp)) {
-                Text("休息简报", style = MaterialTheme.typography.headlineMedium, color = IosPalette.LabelPrimary)
-            }
-        }
-
-        if (recentSessions.size > 1) {
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(recentSessions, key = { it.id }) { session ->
-                        val modeStr = if (session.mode == "NIGHT") "夜间" else "小憩"
-                        val label = "$modeStr · ${shortChipFmt.format(Date(session.startAtMillis))}"
-                        NocturneQuickChip(
-                            label = label,
-                            selected = activeDisplaySession?.id == session.id,
-                            onClick = { selectedSessionId = session.id }
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            AnimatedContent(
-                targetState = activeDisplaySession,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "briefing_hero_switch"
-            ) { session ->
-                NocturneGlassCard(cornerRadiusDp = 20) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        if (session == null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                CompactStatusBadge(
-                                    text = "尚无记录",
-                                    icon = Icons.Default.NightsStay,
-                                    color = IosPalette.IceBlue
-                                )
-                                Text(
-                                    text = "在首页开启一次休息后即可查看简报",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = IosPalette.LabelSecondary
-                                )
-                            }
-                        } else {
-                            val endMs = session.actualEndAtMillis ?: System.currentTimeMillis()
-                            val durationText = UiFormatters.formatDurationChinese(endMs - session.startAtMillis)
-                            val isHealthy = session.state != "DEGRADED" && session.state != "FAILED"
-                            val secretaryHeadline = when {
-                                actionableEvents.isNotEmpty() ->
-                                    "本次休息有 ${actionableEvents.size} 件需要你关注的事项"
-                                sessionMessages.isNotEmpty() ->
-                                    "睡得很安稳，已为你安静拦下 ${sessionMessages.size} 条非紧急消息"
-                                else ->
-                                    "休息期间安稳无扰，未收到需要处理的消息"
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${UiFormatters.formatRestMode(session.mode)} · ${UiFormatters.formatGuardMode(session.guardMode)}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = IosPalette.IceBlue
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = secretaryHeadline,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = IosPalette.LabelPrimary
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = "时长 $durationText · 开始 ${timeFmt.format(Date(session.startAtMillis))}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = IosPalette.LabelSecondary
-                                    )
-                                }
-                                CompactStatusBadge(
-                                    text = UiFormatters.formatSessionState(session.state),
-                                    icon = if (isHealthy) Icons.Default.CheckCircle else Icons.Default.Error,
-                                    color = if (isHealthy) IosPalette.Green else IosPalette.Red
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(thickness = 0.5.dp, color = IosPalette.Separator)
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            SummaryCounter("拦下消息", sessionMessages.size, IosPalette.IceBlue)
-                            SummaryCounter("需你关注", actionableEvents.size, if (actionableEvents.isEmpty()) IosPalette.Green else IosPalette.Amber)
-                            SummaryCounter("触发唤醒", wakeTriggeredCount, if (wakeTriggeredCount == 0) IosPalette.LabelSecondary else IosPalette.Red)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (gaps.isNotEmpty()) {
-            item {
-                IosGroupedSection(
-                    header = "异常提醒与未覆盖时段 (${gaps.size})",
-                    footer = "点击可查看完整异常详情"
-                ) {
-                    gaps.take(5).forEachIndexed { idx, gap ->
-                        if (idx > 0) IosInsetDivider()
-                        IosSettingsRow(
-                            icon = Icons.Default.Error,
-                            iconTint = IosPalette.Red,
-                            title = gap.cause,
-                            subtitle = timeFmt.format(Date(gap.startAtMillis)),
-                            valueText = UiFormatters.formatRiskLabel(gap.severity),
-                            valueColor = IosPalette.Red,
-                            showChevron = true,
-                            onClick = { selectedGap = gap }
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            IosGroupedSection(
-                header = "需要你处理 (${actionableEvents.size})",
-                footer = if (actionableEvents.isNotEmpty()) "点击任意卡片可查看完整 AI 依据与原始微信/QQ消息" else null
-            ) {
-                if (actionableEvents.isEmpty()) {
-                    IosSettingsRow(
-                        icon = Icons.Default.CheckCircle,
-                        iconTint = IosPalette.Green,
-                        title = "暂无需要你紧急处理的事项",
-                        subtitle = "休息期间没有发现高风险或需本人介入的消息"
-                    )
-                } else {
-                    actionableEvents.forEachIndexed { idx, ev ->
-                        if (idx > 0) IosInsetDivider()
-                        val dec = latestDecisionByEvent[ev.id]
-                        val statusLine = if (dec != null) {
-                            UiFormatters.friendlyDecisionSummary(dec.action, dec.targetWakeAtMillis)
-                        } else {
-                            UiFormatters.formatRequiresUser(ev.requiresUser)
-                        }
-                        BriefingEventItemRow(
-                            event = ev,
-                            statusLine = statusLine,
-                            onClick = { selectedEvent = ev }
-                        )
-                    }
-                }
-            }
-        }
-
-        val watchSnapshot = activeDisplaySession?.watchIntentSnapshot
-        if (!watchSnapshot.isNullOrBlank()) {
-            item {
-                val hitCount = watchIntentMatches.size
-                val stillActive = activeDisplaySession.state in setOf("STARTING", "ACTIVE", "DEGRADED", "RECOVERING")
-                IosGroupedSection(
-                    header = "睡前交代追踪",
-                    footer = if (hitCount > 0) "已高亮命中本次睡前交代的消息与依据" else null
-                ) {
-                    IosSettingsRow(
-                        icon = Icons.Default.AutoAwesome,
-                        iconTint = if (hitCount > 0) IosPalette.Amber else IosPalette.IceBlue,
-                        title = if (hitCount > 0) {
-                            "已命中睡前交代（${hitCount} 条相关事项）"
-                        } else if (stillActive) {
-                            "仍在等待匹配消息..."
-                        } else {
-                            "本次休息未命中相关消息"
-                        },
-                        subtitle = "交代内容：$watchSnapshot"
-                    )
-                    watchIntentMatches.forEach { ev ->
-                        IosInsetDivider()
-                        IosSettingsRow(
-                            title = ev.title,
-                            subtitle = ev.watchIntentEvidence?.takeIf { it.isNotBlank() } ?: ev.reason,
-                            valueText = "查看详情",
-                            valueColor = IosPalette.Amber,
-                            showChevron = true,
-                            onClick = { selectedEvent = ev }
-                        )
-                    }
-                }
-            }
-        }
-
-        if (mutedEvents.isNotEmpty()) {
-            item {
-                IosGroupedSection(
-                    header = "已为你静默拦下 (${mutedEvents.size})",
-                    footer = "以下事项无需打扰睡眠，点击仍可查看原消息"
-                ) {
-                    mutedEvents.forEachIndexed { idx, ev ->
-                        if (idx > 0) IosInsetDivider()
-                        val dec = latestDecisionByEvent[ev.id]
-                        val statusLine = if (dec != null) {
-                            UiFormatters.friendlyDecisionSummary(dec.action, dec.targetWakeAtMillis)
-                        } else {
-                            "已静默归档"
-                        }
-                        BriefingEventItemRow(
-                            event = ev,
-                            statusLine = statusLine,
-                            onClick = { selectedEvent = ev }
-                        )
-                    }
-                }
-            }
-        }
-
-        if (alarmExecutions.isNotEmpty()) {
-            item {
-                IosGroupedSection(
-                    header = "闹钟执行记录 (${alarmExecutions.size})",
-                    footer = "严格区分已注册、系统已触发、音频已播放与用户已确认；无证据字段显示为未知"
-                ) {
-                    alarmExecutions.take(15).forEachIndexed { idx, rec ->
-                        if (idx > 0) IosInsetDivider()
-                        val statusLabel = when (rec.status) {
-                            "REGISTERED" -> "计划已注册"
-                            "SYSTEM_TRIGGERED" -> "系统已触发"
-                            "AUDIO_PLAYED" -> "音频已播放"
-                            "USER_ACKNOWLEDGED" -> "用户已确认听到"
-                            "CANCELLED" -> "已取消"
-                            "EXPIRED" -> "已过期"
-                            "FAILED" -> "调度失败"
-                            "IGNORED_STALE" -> "过期已忽略"
-                            else -> "未知"
-                        }
-                        val delayLabel = rec.actualDelayMillis?.let { "${it / 1000.0}s" } ?: "未知"
-                        val screenLabel = when (rec.screenStateAtTrigger) {
-                            "INTERACTIVE" -> "亮屏"
-                            "NON_INTERACTIVE" -> "熄屏"
-                            else -> "未知"
-                        }
-                        val subtitle = buildString {
-                            append("类型=${rec.planType} · 计划=${clockOnlyFmt.format(Date(rec.targetAtMillis))}")
-                            append(" · 延迟=$delayLabel · 屏幕=$screenLabel")
-                            rec.audioFailureReason?.let { append(" · 音频异常=$it") }
-                            rec.terminationReason?.let { append(" · 说明=$it") }
-                        }
-                        IosSettingsRow(
-                            icon = Icons.Default.Alarm,
-                            iconTint = when (rec.status) {
-                                "USER_ACKNOWLEDGED", "AUDIO_PLAYED" -> IosPalette.Green
-                                "FAILED" -> IosPalette.Red
-                                else -> IosPalette.Amber
-                            },
-                            title = "$statusLabel (rev ${rec.revision})",
-                            subtitle = subtitle,
-                            valueText = timeFmt.format(Date(rec.updatedAtMillis))
-                        )
-                    }
-                }
-            }
-        }
-
-        if (decisions.isNotEmpty()) {
-            item {
-                IosGroupedSection(
-                    header = "决策明细与审计日志",
-                    footer = if (expandDecisionLogs) "点击任意记录可查看完整算时过程、命中规则与原消息" else null
-                ) {
-                    IosSettingsRow(
-                        icon = Icons.Default.History,
-                        iconTint = IosPalette.LabelSecondary,
-                        title = if (expandDecisionLogs) "收起完整决策流水" else "展开查看全部 ${decisions.size} 条决策明细",
-                        subtitle = "包含 AI 分析、算时过程与规则命中记录",
-                        onClick = { expandDecisionLogs = !expandDecisionLogs },
-                        trailing = { RotatingChevron(expanded = expandDecisionLogs) }
-                    )
-                    AnimatedVisibility(
-                        visible = expandDecisionLogs,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        Column {
-                            decisions.take(20).forEach { log ->
-                                IosInsetDivider()
-                                val parsed = remember(log.id, log.reason) { UiFormatters.parseDecisionParts(log.reason) }
-                                val actionTitle = buildString {
-                                    append(UiFormatters.formatWakeAction(log.action))
-                                    if (log.targetWakeAtMillis != null && log.action.contains("WAKE")) {
-                                        append(" · ")
-                                        append(clockOnlyFmt.format(Date(log.targetWakeAtMillis)))
-                                    }
-                                }
-                                IosSettingsRow(
-                                    icon = Icons.Default.Alarm,
-                                    iconTint = if (log.action.contains("WAKE")) IosPalette.Amber else IosPalette.AccentBlue,
-                                    title = actionTitle,
-                                    subtitle = parsed.aiAnalysis,
-                                    valueText = timeFmt.format(Date(log.createdAtMillis)),
-                                    showChevron = true,
-                                    onClick = { selectedDecision = log }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (ruleSuggestions.isNotEmpty()) {
-            item {
-                IosGroupedSection(
-                    header = "智能规则建议 (${ruleSuggestions.size})",
-                    footer = "所有建议仅作用于单个会话，需本人确认，支持拒绝与撤销。"
-                ) {
-                    ruleSuggestions.forEachIndexed { idx, sugg ->
-                        if (idx > 0) IosInsetDivider()
-                        val actionLog = suggestionLogs.firstOrNull { it.suggestionId == sugg.suggestionId }
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(sugg.title, style = MaterialTheme.typography.titleSmall, color = IosPalette.LabelPrimary, modifier = Modifier.weight(1f))
-                                sugg.statusLabel?.let { lbl ->
-                                    Text(lbl, style = MaterialTheme.typography.labelSmall, color = IosPalette.IceBlue)
-                                }
-                            }
-                            Text(sugg.explanation, style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (actionLog?.state == SuggestionDecisionState.ACCEPTED && sugg.targetStrategy != null) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            scope.launch {
-                                                val now = System.currentTimeMillis()
-                                                if (actionLog.previousPolicyId != null && actionLog.previousStrategy != null) {
-                                                    container.database.sourcePolicyDao().upsert(
-                                                        SourcePolicyEntity(
-                                                            id = actionLog.previousPolicyId,
-                                                            scopeType = PolicyScopeType.CONVERSATION.name,
-                                                            scopeId = sugg.conversationId,
-                                                            mode = PolicyModeScope.ALL.name,
-                                                            strategy = actionLog.previousStrategy,
-                                                            enabled = actionLog.previousEnabled ?: true,
-                                                            updatedAtMillis = now
-                                                        )
-                                                    )
-                                                } else if (actionLog.appliedPolicyId != null) {
-                                                    container.database.sourcePolicyDao().deleteById(actionLog.appliedPolicyId)
-                                                }
-                                                container.feedbackRepository.recordSuggestionAction(
-                                                    actionLog.copy(state = SuggestionDecisionState.REVERTED, updatedAtMillis = now)
-                                                )
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) { Text("撤销调整") }
-                                } else {
-                                    if (sugg.targetStrategy != null) {
-                                        Button(
-                                            onClick = {
-                                                scope.launch {
-                                                    val now = System.currentTimeMillis()
-                                                    val prev = allPolicies.firstOrNull {
-                                                        it.scopeType == PolicyScopeType.CONVERSATION.name &&
-                                                            it.scopeId == sugg.conversationId &&
-                                                            it.mode == PolicyModeScope.ALL.name
-                                                    }
-                                                    val targetId = prev?.id ?: UUID.randomUUID().toString()
-                                                    container.database.sourcePolicyDao().upsert(
-                                                        SourcePolicyEntity(
-                                                            id = targetId,
-                                                            scopeType = PolicyScopeType.CONVERSATION.name,
-                                                            scopeId = sugg.conversationId,
-                                                            mode = PolicyModeScope.ALL.name,
-                                                            strategy = sugg.targetStrategy.name,
-                                                            enabled = true,
-                                                            updatedAtMillis = now
-                                                        )
-                                                    )
-                                                    container.feedbackRepository.recordSuggestionAction(
-                                                        FeedbackSuggestionActionLog(
-                                                            suggestionId = sugg.suggestionId,
-                                                            conversationId = sugg.conversationId,
-                                                            state = SuggestionDecisionState.ACCEPTED,
-                                                            suggestedStrategy = sugg.targetStrategy.name,
-                                                            previousPolicyId = prev?.id,
-                                                            previousStrategy = prev?.strategy,
-                                                            previousEnabled = prev?.enabled,
-                                                            appliedPolicyId = targetId,
-                                                            updatedAtMillis = now
-                                                        )
-                                                    )
-                                                }
-                                            },
-                                            shape = RoundedCornerShape(12.dp)
-                                        ) { Text("预览并采纳") }
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            container.feedbackRepository.recordSuggestionAction(
-                                                FeedbackSuggestionActionLog(
-                                                    suggestionId = sugg.suggestionId,
-                                                    conversationId = sugg.conversationId,
-                                                    state = SuggestionDecisionState.REJECTED,
-                                                    suggestedStrategy = sugg.targetStrategy?.name ?: sugg.kind.name,
-                                                    updatedAtMillis = System.currentTimeMillis()
-                                                )
-                                            )
-                                        },
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) { Text("拒绝建议") }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (activeDisplaySession != null) {
-            item {
-                IosGroupedSection(
-                    header = "值守健康报告",
-                    footer = if (expandHealthReport) healthReport?.zeroGapsDisclaimer else null
-                ) {
-                    IosSettingsRow(
-                        icon = Icons.Default.CheckCircle,
-                        iconTint = IosPalette.Green,
-                        title = if (expandHealthReport) "收起值守健康报告" else "展开本次值守健康报告",
-                        subtitle = "采集、分析降级、有效唤醒、延迟与遗留追踪",
-                        onClick = { expandHealthReport = !expandHealthReport },
-                        trailing = { RotatingChevron(expanded = expandHealthReport) }
-                    )
-                    AnimatedVisibility(
-                        visible = expandHealthReport,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        healthReport?.let { hr ->
-                            Column {
-                                IosInsetDivider()
-                                IosSettingsRow(title = "总值守时长", valueText = UiFormatters.formatDurationChinese(hr.totalGuardDurationMillis))
-                                IosInsetDivider(startPaddingDp = 16)
-                                IosSettingsRow(title = "实际采集消息 / 队列积压", valueText = "${hr.capturedMessageCount} 条 / ${hr.taskBacklogCount} 条")
-                                IosInsetDivider(startPaddingDp = 16)
-                                IosSettingsRow(title = "分析成功 / 失败", valueText = "${hr.analysisSuccessCount} / ${hr.analysisFailureCount}")
-                                IosInsetDivider(startPaddingDp = 16)
-                                IosSettingsRow(title = "AI 调用 / 本地降级", valueText = "${hr.aiModelCallCount} 次 / ${hr.localFallbackCount} 次")
-                                IosInsetDivider(startPaddingDp = 16)
-                                IosSettingsRow(title = "已知采集缺口", valueText = "${hr.knownGapCount} 条")
-                                IosInsetDivider(startPaddingDp = 16)
-                                val delayStr = if (hr.avgAlarmDelayMillis != null) {
-                                    "均值 ${hr.avgAlarmDelayMillis}ms · 最大 ${hr.maxAlarmDelayMillis}ms"
-                                } else "无记录"
-                                IosSettingsRow(title = "有效唤醒 / 闹钟延迟", valueText = "${hr.effectiveWakeCount} 次 ($delayStr)")
-                                IosInsetDivider(startPaddingDp = 16)
-                                IosSettingsRow(title = "反馈误唤醒 / 漏提醒", valueText = "${hr.confirmedFalseWakeCount} / ${hr.confirmedMissedWakeCount}")
-                                IosInsetDivider(startPaddingDp = 16)
-                                IosSettingsRow(
-                                    title = "睡前交代 / 待处理持续事项",
-                                    valueText = "${if (hr.unmatchedWatchIntent) "未命中" else "正常"} / ${hr.pendingFollowUpCount} 项"
-                                )
-                                Text(
-                                    text = hr.alarmAudioDisclaimer,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = IosPalette.LabelTertiary,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            IosGroupedSection(
-                header = "AI 质量与成本仪表板",
-                footer = "Token 仅在接口返回真实用量时统计；费用仅在填写自定义单价后估算。"
-            ) {
-                IosSettingsRow(
-                    icon = Icons.Default.AutoAwesome,
-                    iconTint = IosPalette.IceBlue,
-                    title = if (expandStats) "收起 AI 质量与复盘统计" else "展开 AI 质量与复盘统计",
-                    subtitle = "成功率、延迟 P95、超时/429、Token 与趋势",
-                    onClick = { expandStats = !expandStats },
-                    trailing = { RotatingChevron(expanded = expandStats) }
+            } else {
+                PreLaunchEditionView(
+                    palette = palette,
+                    themeMode = themeMode,
+                    onSelectTheme = { mode ->
+                        scope.launch { container.settingsRepository.updateBriefingThemeMode(mode.name) }
+                    },
+                    onOpenSamplePreview = { showSamplePreview = true },
+                    onOpenArchive = { onOpenArchive(null) },
+                    modifier = modifier
                 )
-                AnimatedVisibility(
-                    visible = expandStats,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            NocturneQuickChip(label = "本次", selected = aiWindowTab == 0, onClick = { aiWindowTab = 0 })
-                            NocturneQuickChip(label = "近 7 天", selected = aiWindowTab == 1, onClick = { aiWindowTab = 1 })
-                            NocturneQuickChip(label = "近 30 天", selected = aiWindowTab == 2, onClick = { aiWindowTab = 2 })
-                        }
-                        val activeWin = when (aiWindowTab) {
-                            0 -> aiDashboard?.currentSession ?: aiDashboard?.last7Days
-                            1 -> aiDashboard?.last7Days
-                            else -> aiDashboard?.last30Days
-                        }
-                        activeWin?.let { m ->
-                            IosSettingsRow(title = "AI 调用次数 / 成功率", valueText = "${m.totalCalls} 次 · ${m.successRatePercent?.let { "$it%" } ?: "未知"}")
-                            IosInsetDivider(startPaddingDp = 16)
-                            IosSettingsRow(title = "超时 / HTTP 429 / 结构化失败", valueText = "${m.timeoutCount} / ${m.rateLimit429Count} / ${m.structuredFailureCount}")
-                            IosInsetDivider(startPaddingDp = 16)
-                            IosSettingsRow(
-                                title = "平均延迟 / P95 延迟",
-                                valueText = "${m.avgLatencyMillis?.let { "${it}ms" } ?: "未知"} / ${m.p95LatencyMillis?.let { "${it}ms" } ?: "未知"}"
-                            )
-                            IosInsetDivider(startPaddingDp = 16)
-                            IosSettingsRow(title = "重试 / 本地降级", valueText = "${m.retryCount} / ${m.fallbackCount} 次")
-                            IosInsetDivider(startPaddingDp = 16)
-                            val tokenText = if (m.totalTokens != null) {
-                                "输入 ${m.promptTokens ?: "未知"} · 输出 ${m.completionTokens ?: "未知"} · 总 ${m.totalTokens}"
-                            } else "未知（模型未返回用量）"
-                            IosSettingsRow(title = "Token 用量", valueText = tokenText)
-                            m.estimatedCost?.let { cost ->
-                                IosInsetDivider(startPaddingDp = 16)
-                                IosSettingsRow(
-                                    title = "估算费用（按自设单价）",
-                                    valueText = String.format(Locale.US, "%.4f %s", cost, m.costCurrency),
-                                    valueColor = IosPalette.Amber
-                                )
-                            }
-                        }
-                        statsSummary?.let { st ->
-                            IosInsetDivider(startPaddingDp = 16)
-                            IosSettingsRow(title = "休息汇总 (${st["sessions"]})", valueText = "${st["duration"]} · ${st["messages"]}")
-                            IosInsetDivider(startPaddingDp = 16)
-                            IosSettingsRow(title = "反馈复盘", valueText = st["feedback"].orEmpty(), valueColor = IosPalette.IceBlue)
-                        }
+            }
+        } else {
+            val listState = key(displayIssue.sessionId) {
+                rememberLazyListState(
+                    initialFirstVisibleItemIndex = displayIssue.scrollAnchorIndex.coerceAtLeast(0)
+                )
+            }
+            // Persist reading anchor quietly without resetting scroll when AI upgrades
+            LaunchedEffect(displayIssue.sessionId, listState) {
+                if (displayIssue.isSyntheticPreview) return@LaunchedEffect
+                snapshotFlow { listState.firstVisibleItemIndex }
+                    .distinctUntilChanged()
+                    .collect { idx ->
+                        container.briefingRepository.updateScrollAnchor(displayIssue.sessionId, idx)
                     }
+            }
+
+            if (tocEntriesForSheet != null) {
+                ModalBottomSheet(
+                    onDismissRequest = { tocEntriesForSheet = null },
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                    containerColor = palette.paperElevated
+                ) {
+                    BriefingTocSheetContent(
+                        issue = displayIssue,
+                        entries = tocEntriesForSheet.orEmpty(),
+                        palette = palette,
+                        onSelectEntry = { entry ->
+                            tocEntriesForSheet = null
+                            scope.launch { listState.animateScrollToItem(entry.itemIndex) }
+                        },
+                        onJumpToTop = {
+                            tocEntriesForSheet = null
+                            scope.launch { listState.animateScrollToItem(0) }
+                        },
+                        onClose = { tocEntriesForSheet = null }
+                    )
                 }
             }
+
+            if (showAboutIssueSheet) {
+                ModalBottomSheet(
+                    onDismissRequest = { showAboutIssueSheet = false },
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                    containerColor = palette.paperElevated
+                ) {
+                    AboutIssueSheetContent(
+                        issue = displayIssue,
+                        palette = palette,
+                        onClose = { showAboutIssueSheet = false }
+                    )
+                }
+            }
+
+            PillowPostNewspaperContent(
+                issue = displayIssue,
+                palette = palette,
+                themeMode = themeMode,
+                readingMode = readingMode,
+                isImmersiveMode = isImmersiveMode,
+                bookmarks = bookmarks,
+                handledEventIds = handledEventIds,
+                activeFollowUpEventIds = activeFollowUpEventIds,
+                laterFollowUpTargets = laterFollowUpTargets,
+                isHistoricalDefault = isHistoricalDefault,
+                canUpgradeWithAi = canUpgradeWithAi,
+                listState = listState,
+                onOpenArchive = { onOpenArchive(displayIssue.takeIf { !it.isSyntheticPreview }?.sessionId) },
+                onOpenToc = { entries -> tocEntriesForSheet = entries },
+                onOpenAboutIssue = { showAboutIssueSheet = true },
+                onToggleImmersiveMode = {
+                    val next = !isImmersiveMode
+                    isImmersiveMode = next
+                    onImmersiveNavHiddenChange(next)
+                },
+                onImmersiveNavHiddenChange = onImmersiveNavHiddenChange,
+                onSelectReadingMode = { mode ->
+                    scope.launch { container.settingsRepository.updateBriefingReadingMode(mode.name) }
+                },
+                onToggleIssueBookmark = {
+                    if (!displayIssue.isSyntheticPreview) {
+                        scope.launch { container.briefingRepository.toggleIssueBookmark(displayIssue.sessionId) }
+                    }
+                },
+                onSelectTheme = { mode ->
+                    scope.launch { container.settingsRepository.updateBriefingThemeMode(mode.name) }
+                },
+                onRegenerateAi = {
+                    if (!displayIssue.isSyntheticPreview) {
+                        scope.launch {
+                            container.briefingGenerationManager.regenerateIssueWithAi(displayIssue.sessionId)
+                        }
+                    }
+                },
+                onOpenGuardAudit = {
+                    onOpenAudit(displayIssue.takeIf { !it.isSyntheticPreview }?.sessionId)
+                },
+                onOpenSamplePreview = { showSamplePreview = true },
+                onJumpToPriorIssue = { targetSid ->
+                    if (targetSid in issueNumberBySessionId) {
+                        onSelectSessionId(targetSid)
+                    } else {
+                        activeDetail = ArticleDetailRequest(
+                            title = "关联刊物已不可用",
+                            category = "后续关联提示",
+                            sourceLabel = "枕边报档案馆",
+                            articleId = "missing:$targetSid",
+                            conversationId = null,
+                            eventIds = emptyList(),
+                            evidenceIds = emptyList(),
+                            paragraphs = listOf("对应的前期或后续报刊已被清理或删除，当前仅保留本期刊物已固化记录的正文内容。")
+                        )
+                    }
+                },
+                onOpenArticleDetail = { article ->
+                    if (!displayIssue.isSyntheticPreview) {
+                        scope.launch {
+                            container.briefingRepository.markArticleRead(
+                                sessionId = displayIssue.sessionId,
+                                articleId = article.articleId,
+                                articleTitle = article.title,
+                                category = article.category
+                            )
+                        }
+                    }
+                    activeDetail = ArticleDetailRequest(
+                        title = article.title,
+                        category = article.category,
+                        sourceLabel = article.sourceLabel,
+                        articleId = article.articleId,
+                        conversationId = article.conversationId,
+                        eventIds = article.eventIds,
+                        evidenceIds = article.evidenceIds,
+                        paragraphs = article.paragraphs,
+                        latestStatus = article.latestStatus,
+                        nextAction = article.nextAction,
+                        deadlineLabel = article.deadlineLabel,
+                        uncertainties = article.uncertainties,
+                        isCancelledOrResolved = article.isCancelledOrResolved,
+                        totalRelatedCount = article.effectiveRelatedCount(),
+                        purgedCount = article.purgedEvidenceCount,
+                        preRestCount = article.preRestMessageCount,
+                        isFollowUpArticle = article.isFollowUpArticle,
+                        followUpId = article.followUpId,
+                        priorIssueNumber = article.priorIssueNumber,
+                        priorSessionId = article.priorSessionId,
+                        guardDecisionSummary = article.guardDecisionSummary,
+                        evidenceAttributionNote = article.evidenceAttributionNote
+                    )
+                },
+                onToggleArticleBookmark = { article ->
+                    if (!displayIssue.isSyntheticPreview) {
+                        scope.launch {
+                            container.briefingRepository.toggleArticleBookmark(
+                                sessionId = displayIssue.sessionId,
+                                articleId = article.articleId,
+                                articleTitle = article.title,
+                                category = article.category
+                            )
+                        }
+                    }
+                },
+                onOpenShortNewsDetail = { shortItem ->
+                    activeDetail = ArticleDetailRequest(
+                        title = shortItem.source,
+                        category = "消息短讯",
+                        sourceLabel = shortItem.source,
+                        articleId = shortItem.id,
+                        conversationId = shortItem.conversationId,
+                        eventIds = emptyList(),
+                        evidenceIds = shortItem.evidenceIds,
+                        paragraphs = listOf(shortItem.summary)
+                    )
+                },
+                onOpenTodoEvidence = { todo ->
+                    activeDetail = ArticleDetailRequest(
+                        title = todo.title,
+                        category = "待办日程",
+                        sourceLabel = todo.sourceLabel,
+                        articleId = "todo:${todo.eventId}",
+                        conversationId = todo.conversationId,
+                        eventIds = listOf(todo.eventId),
+                        evidenceIds = todo.evidenceIds,
+                        paragraphs = listOf(todo.latestEffectiveSummary),
+                        deadlineLabel = todo.deadlineLabel,
+                        isCancelledOrResolved = todo.status in setOf("RESOLVED", "CANCELLED")
+                    )
+                },
+                onToggleTodoHandled = { todo ->
+                    if (!displayIssue.isSyntheticPreview) {
+                        scope.launch {
+                            val currentlyHandled = (bookmarks["ev:${todo.eventId}"]?.isHandled == true) ||
+                                (todo.eventId in handledEventIds)
+                            container.briefingRepository.markArticleHandled(
+                                sessionId = displayIssue.sessionId,
+                                articleId = "ev:${todo.eventId}",
+                                articleTitle = todo.title,
+                                category = "待办日程",
+                                relatedEventIds = listOf(todo.eventId),
+                                handled = !currentlyHandled
+                            )
+                        }
+                    }
+                },
+                onAddTodoFollowUp = { todo ->
+                    if (!displayIssue.isSyntheticPreview) {
+                        scope.launch {
+                            val existingFuId = activeFollowUpIdByEventId[todo.eventId]
+                            if (existingFuId != null) {
+                                container.database.persistentFollowUpDao().updateStatus(
+                                    id = existingFuId,
+                                    status = "CANCELLED",
+                                    updatedAtMillis = System.currentTimeMillis()
+                                )
+                            } else {
+                                val ev = withContext(Dispatchers.IO) {
+                                    container.database.eventDao().getEventById(todo.eventId)
+                                }
+                                if (ev != null) {
+                                    container.preSleepCheckRepository.promoteEventToFollowUp(ev, todo.sourceLabel)
+                                }
+                            }
+                        }
+                    }
+                },
+                onExitPreview = if (showSamplePreview) {
+                    { showSamplePreview = false }
+                } else null,
+                modifier = modifier
+            )
         }
     }
 }
 
+private fun syntheticSampleEvidenceForIds(ids: List<String>): List<NewspaperEvidenceItem> {
+    val pool = mapOf(
+        "m1" to NewspaperEvidenceItem("m1", "微信 · 示例", "软件工程一班群", "张老师", "原定明早 09:00 前提交实验报告。", "完整可见", "昨晚 22:30"),
+        "m2" to NewspaperEvidenceItem("m2", "微信 · 示例", "软件工程一班群", "助教", "补充要求：PDF 需按学号命名并附带真机运行日志。", "完整可见", "昨晚 23:15"),
+        "m3" to NewspaperEvidenceItem("m3", "微信 · 示例", "软件工程一班群", "张老师", "考虑到部分同学需要补充测试截图，截止时间延后至今日 15:00，模板不变。", "完整可见", "今日 06:30"),
+        "m4" to NewspaperEvidenceItem("m4", "微信 · 示例", "林同学（私聊）", "林同学", "周六中午或晚上聚餐哪种更方便？校门口那家需要提前一天留位。", "完整可见", "01:18"),
+        "m5" to NewspaperEvidenceItem("m5", "通知 · 示例", "菜鸟驿站通知", "菜鸟驿站", "您的包裹已存至北门丰巢柜，请在今日 21:00 前取件。", "完整可见", "07:05")
+    )
+    return ids.mapNotNull { pool[it] }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BriefingEventItemRow(
-    event: EventEntity,
-    statusLine: String,
-    onClick: () -> Unit
+internal fun ArticleDetailSheetContent(
+    req: ArticleDetailRequest,
+    evidence: List<NewspaperEvidenceItem>,
+    isSynthetic: Boolean,
+    isBookmarked: Boolean,
+    isHandled: Boolean,
+    isFollowed: Boolean,
+    feedbackRecords: List<com.letmesleep.app.data.feedback.WakeFeedbackRecord>,
+    actionNotice: String,
+    palette: PillowPostPalette,
+    onJumpToPriorIssue: (() -> Unit)? = null,
+    onToggleBookmark: () -> Unit,
+    onToggleHandled: () -> Unit,
+    onToggleFollowUp: () -> Unit,
+    onSubmitFeedback: (WakeFeedbackType, FeedbackReasonCode?) -> Unit,
+    onClose: () -> Unit
 ) {
-    val deadlineText = UiFormatters.formatIsoToFriendlyLocal(event.completionDeadlineAtIso)
-    val reasonPreview = UiFormatters.humanizeText(event.reason)
+    val existingFb = req.eventIds.firstOrNull()?.let { eid ->
+        feedbackRecords.firstOrNull { it.eventId == eid }
+    } ?: feedbackRecords.firstOrNull { it.eventId == req.articleId }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1280,96 +811,377 @@ private fun BriefingEventItemRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = event.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = IosPalette.LabelPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                text = "【${req.category}】",
+                style = PillowPostTypography.kicker,
+                color = palette.accentCrimson
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = UiFormatters.formatRiskLabel(event.risk),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = riskColor(event.risk)
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "查看细则",
-                    tint = IosPalette.LabelTertiary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+            Text(
+                text = "完成",
+                style = PillowPostTypography.metadata.copy(fontWeight = FontWeight.SemiBold),
+                color = palette.accentCrimson,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onClose)
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+            )
         }
-        Text(
-            text = reasonPreview,
-            style = MaterialTheme.typography.bodySmall,
-            color = IosPalette.LabelSecondary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = if (deadlineText != null) "$statusLine · 截止 $deadlineText" else statusLine,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (deadlineText != null) IosPalette.Amber else IosPalette.IceBlue
-        )
-    }
-}
 
-@Composable
-private fun EvidenceSection(evidenceItems: List<EvidencePreviewItem>) {
-    IosGroupedSection(header = "关联原始微信/QQ消息 (${evidenceItems.size})") {
-        if (evidenceItems.isEmpty()) {
-            IosSettingsRow(title = "暂无关联原始消息")
-        } else {
-            evidenceItems.forEachIndexed { idx, item ->
-                if (idx > 0) IosInsetDivider(startPaddingDp = 16)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = item.senderLabel,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = IosPalette.LabelPrimary
-                        )
-                        Text(
-                            text = item.timeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = IosPalette.LabelTertiary
-                        )
-                    }
-                    Text(
-                        text = item.content,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = IosPalette.LabelSecondary
+        Text(
+            text = req.title,
+            style = PillowPostTypography.articleHeadline,
+            color = palette.inkPrimary
+        )
+
+        if (req.sourceLabel.isNotBlank()) {
+            Text(
+                text = req.sourceLabel,
+                style = PillowPostTypography.metadata,
+                color = palette.inkMuted
+            )
+        }
+
+        NewspaperDoubleRule(palette = palette)
+
+        val displayParagraphs = remember(req.paragraphs) {
+            sanitizeArticleParagraphs(req.paragraphs)
+        }
+        displayParagraphs.forEach { para ->
+            Text(
+                text = para,
+                style = PillowPostTypography.body,
+                color = palette.inkPrimary
+            )
+        }
+
+        req.evidenceAttributionNote?.takeIf { it.isNotBlank() }?.let { note ->
+            Text(
+                text = note,
+                style = PillowPostTypography.caption,
+                color = palette.accentGold
+            )
+        }
+
+        req.deadlineLabel?.let { dl ->
+            Text(
+                text = "有效截止：$dl",
+                style = PillowPostTypography.metadata.copy(fontWeight = FontWeight.SemiBold),
+                color = palette.accentCrimson
+            )
+        }
+
+        req.latestStatus?.takeIf { it.isNotBlank() }?.let { st ->
+            Text(
+                text = st,
+                style = PillowPostTypography.bodyCompact,
+                color = palette.inkSecondary
+            )
+        }
+
+        req.nextAction?.takeIf { it.isNotBlank() }?.let { next ->
+            Text(
+                text = "建议处理：$next",
+                style = PillowPostTypography.bodyCompact.copy(fontWeight = FontWeight.Medium),
+                color = palette.accentGold
+            )
+        }
+
+        if (!isSynthetic) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                EditorialOutlineChip(
+                    label = if (isHandled) "✓ 已标记处理" else "标记已处理",
+                    selected = isHandled,
+                    accent = palette.accentSage,
+                    palette = palette,
+                    onClick = onToggleHandled
+                )
+                EditorialOutlineChip(
+                    label = if (isBookmarked) "★ 已收藏" else "收藏报道",
+                    selected = isBookmarked,
+                    accent = palette.accentCrimson,
+                    palette = palette,
+                    onClick = onToggleBookmark
+                )
+                if (req.eventIds.isNotEmpty() && !req.isCancelledOrResolved) {
+                    EditorialOutlineChip(
+                        label = if (isFollowed) "✓ 已持续关注（取消）" else "加入持续关注",
+                        selected = isFollowed,
+                        accent = palette.accentGold,
+                        palette = palette,
+                        onClick = onToggleFollowUp
+                    )
+                }
+                if (req.isFollowUpArticle && onJumpToPriorIssue != null) {
+                    EditorialOutlineChip(
+                        label = req.priorIssueNumber?.let { "查看前期报道（第${it}期）" } ?: "查看前期报道",
+                        selected = false,
+                        accent = palette.inkPrimary,
+                        palette = palette,
+                        onClick = onJumpToPriorIssue
                     )
                 }
             }
         }
+
+        if (actionNotice.isNotBlank()) {
+            Text(
+                text = actionNotice,
+                style = PillowPostTypography.caption.copy(fontWeight = FontWeight.Medium),
+                color = palette.accentSage
+            )
+        }
+
+        HorizontalDivider(thickness = 0.6.dp, color = palette.ruleHairline)
+
+        val evidenceHeader = when {
+            req.purgedCount > 0 -> "原始消息依据（可查 ${evidence.size} / 关联 ${req.totalRelatedCount}）"
+            else -> "原始消息依据 (${evidence.size})"
+        }
+        Text(
+            text = evidenceHeader,
+            style = PillowPostTypography.kicker,
+            color = palette.inkSecondary
+        )
+
+        if (req.purgedCount > 0 || req.preRestCount > 0) {
+            val hints = buildList {
+                if (req.purgedCount > 0) add("其中 ${req.purgedCount} 条关联消息因隐私清理策略或过期已不可见")
+                if (req.preRestCount > 0) add("包含 ${req.preRestCount} 条休息前前期背景消息")
+            }.joinToString("；")
+            Text(
+                text = hints,
+                style = PillowPostTypography.caption,
+                color = palette.accentGold
+            )
+        }
+
+        if (evidence.isEmpty()) {
+            val emptyShape = RoundedCornerShape(12.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(emptyShape)
+                    .background(palette.paperSurface, emptyShape)
+                    .border(0.5.dp, palette.ruleHairline, emptyShape)
+                    .padding(14.dp)
+            ) {
+                Text(
+                    text = if (isSynthetic) {
+                        "样报预览模式下未连接真实原始消息。"
+                    } else if (req.purgedCount > 0) {
+                        "该事项关联的 ${req.purgedCount} 条原始消息已因隐私保留策略被自动清理或用户手动删除，当前无法查看正文内容。"
+                    } else {
+                        "原始消息已过保留期限、被手动清空或本条未关联原文，当前无法查阅完整原消息。"
+                    },
+                    style = PillowPostTypography.caption,
+                    color = palette.inkMuted
+                )
+            }
+        } else {
+            val evidenceShape = RoundedCornerShape(12.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(evidenceShape)
+                    .background(palette.paperSurface, evidenceShape)
+                    .border(0.5.dp, palette.ruleHairline, evidenceShape)
+            ) {
+                evidence.forEachIndexed { idx, item ->
+                    if (idx > 0) {
+                        HorizontalDivider(thickness = 0.5.dp, color = palette.ruleHairline)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${item.sourceAppLabel} · ${item.conversationName} · ${item.senderLabel}",
+                                style = PillowPostTypography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.inkPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = item.timeLabel,
+                                style = PillowPostTypography.caption,
+                                color = palette.inkMuted
+                            )
+                        }
+                        Text(
+                            text = item.content,
+                            style = PillowPostTypography.bodyCompact,
+                            color = palette.inkSecondary
+                        )
+                        Text(
+                            text = "可见性：${item.visibilityLabel}",
+                            style = PillowPostTypography.caption,
+                            color = palette.inkMuted
+                        )
+                    }
+                }
+            }
+        }
+
+        if (evidence.isNotEmpty() || !req.guardDecisionSummary.isNullOrBlank()) {
+            // Optional collapsible guard decision & wake reasoning separated cleanly from news body
+            if (!req.guardDecisionSummary.isNullOrBlank()) {
+                var showGuardDetails by remember(req.articleId) { mutableStateOf(false) }
+                HorizontalDivider(thickness = 0.6.dp, color = palette.ruleHairline)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showGuardDetails = !showGuardDetails },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "值守研判与唤醒记录",
+                        style = PillowPostTypography.kicker,
+                        color = palette.inkMuted
+                    )
+                    Text(
+                        text = if (showGuardDetails) "收起 ▴" else "展开详情 ▾",
+                        style = PillowPostTypography.caption,
+                        color = palette.inkSecondary
+                    )
+                }
+                if (showGuardDetails) {
+                    val cardShape = RoundedCornerShape(12.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(cardShape)
+                            .background(palette.paperSurface, cardShape)
+                            .border(0.5.dp, palette.ruleHairline, cardShape)
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            text = req.guardDecisionSummary,
+                            style = PillowPostTypography.caption,
+                            color = palette.inkSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        if (!isSynthetic) {
+            HorizontalDivider(thickness = 0.6.dp, color = palette.ruleHairline)
+            Text(
+                text = "判断校准与反馈",
+                style = PillowPostTypography.kicker,
+                color = palette.inkMuted
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                EditorialOutlineChip(
+                    label = "判断准确",
+                    selected = existingFb?.feedbackType == WakeFeedbackType.CORRECT_WAKE,
+                    accent = palette.accentSage,
+                    palette = palette,
+                    onClick = { onSubmitFeedback(WakeFeedbackType.CORRECT_WAKE, null) }
+                )
+                EditorialOutlineChip(
+                    label = "报道不准确 / 误判",
+                    selected = existingFb?.feedbackType == WakeFeedbackType.FALSE_WAKE,
+                    accent = palette.accentCrimson,
+                    palette = palette,
+                    onClick = { onSubmitFeedback(WakeFeedbackType.FALSE_WAKE, FeedbackReasonCode.OTHER) }
+                )
+                EditorialOutlineChip(
+                    label = "漏报重要事项",
+                    selected = existingFb?.feedbackType == WakeFeedbackType.MISSED_WAKE,
+                    accent = palette.accentGold,
+                    palette = palette,
+                    onClick = { onSubmitFeedback(WakeFeedbackType.MISSED_WAKE, FeedbackReasonCode.SHOULD_HAVE_REMINDED) }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
     }
 }
 
-private fun riskColor(risk: String): Color = when (risk) {
-    "CRITICAL", "HIGH" -> IosPalette.Red
-    "MEDIUM" -> IosPalette.Amber
-    else -> IosPalette.LabelSecondary
+@Composable
+private fun EditorialOutlineChip(
+    label: String,
+    selected: Boolean,
+    accent: androidx.compose.ui.graphics.Color,
+    palette: PillowPostPalette,
+    onClick: () -> Unit
+) {
+    val chipShape = RoundedCornerShape(8.dp)
+    Text(
+        text = label,
+        style = PillowPostTypography.caption.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+        color = if (selected) accent else palette.inkSecondary,
+        modifier = Modifier
+            .clip(chipShape)
+            .background(if (selected) accent.copy(alpha = 0.10f) else palette.paperSurface, chipShape)
+            .border(
+                width = 0.7.dp,
+                color = if (selected) accent else palette.ruleHairline,
+                shape = chipShape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 7.dp)
+    )
 }
 
+@Preview(name = "12. 文章证据详情", widthDp = 390, heightDp = 760, showBackground = true)
 @Composable
-private fun SummaryCounter(label: String, value: Int, color: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        AnimatedIntCounter(targetValue = value, style = MaterialTheme.typography.headlineMedium, color = color)
-        Text(text = label, style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
+private fun PreviewArticleDetailSheet() {
+    PillowPostTheme(BriefingThemeMode.DAY_PAPER) {
+        val palette = LocalPillowPostPalette.current
+        Box(modifier = Modifier.background(palette.paperElevated)) {
+            ArticleDetailSheetContent(
+                req = ArticleDetailRequest(
+                    title = "实验报告提交时间延后至今日下午三点",
+                    category = "校园要闻",
+                    sourceLabel = "软件工程一班群 · 张老师",
+                    articleId = "preview-lead-1",
+                    conversationId = "c1",
+                    eventIds = listOf("ev-report"),
+                    evidenceIds = listOf("m1", "m2"),
+                    paragraphs = listOf("任课老师昨晚公布实验报告安排，并于今晨将原定上午九点的截止时间延后至下午三点。"),
+                    latestStatus = "最新有效截止：今日 15:00 前提交。",
+                    nextAction = "如尚未完成，可在上午安排时间处理。",
+                    deadlineLabel = "12月16日 15:00"
+                ),
+                evidence = listOf(
+                    NewspaperEvidenceItem(
+                        messageId = "m1",
+                        sourceAppLabel = "微信",
+                        conversationName = "软件工程一班群",
+                        senderLabel = "张老师",
+                        content = "各位同学，实验报告截止时间统一延后至今天下午 15:00，模板不变。",
+                        visibilityLabel = "完整可见",
+                        timeLabel = "12-16 06:30"
+                    )
+                ),
+                isSynthetic = false,
+                isBookmarked = true,
+                isHandled = false,
+                isFollowed = false,
+                feedbackRecords = emptyList(),
+                actionNotice = "",
+                palette = palette,
+                onToggleBookmark = {},
+                onToggleHandled = {},
+                onToggleFollowUp = {},
+                onSubmitFeedback = { _, _ -> },
+                onClose = {}
+            )
+        }
     }
 }

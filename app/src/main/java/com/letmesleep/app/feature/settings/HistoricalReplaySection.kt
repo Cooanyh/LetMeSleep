@@ -2,19 +2,13 @@ package com.letmesleep.app.feature.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,9 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.letmesleep.app.AppContainer
 import com.letmesleep.app.data.db.RestSessionEntity
@@ -34,12 +26,16 @@ import com.letmesleep.app.domain.analysis.HistoricalReplayReport
 import com.letmesleep.app.domain.analysis.HistoricalSessionReplayer
 import com.letmesleep.app.domain.analysis.ReplaySimulationParams
 import com.letmesleep.app.domain.policy.PolicyStrategy
+import com.letmesleep.app.ui.components.IosCard
+import com.letmesleep.app.ui.components.IosFilterPill
+import com.letmesleep.app.ui.components.IosGroupedSection
+import com.letmesleep.app.ui.components.IosPrimaryButton
 import com.letmesleep.app.ui.components.IosSettingsRow
-import com.letmesleep.app.ui.components.NocturneGlassCard
-import com.letmesleep.app.ui.components.NocturneQuickChip
+import com.letmesleep.app.ui.components.IosSwitch
 import com.letmesleep.app.ui.components.UiFormatters
-import com.letmesleep.app.ui.theme.IosPalette
+import com.letmesleep.app.ui.theme.IosTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -56,6 +52,7 @@ fun HistoricalReplaySection(
     bufferMinutes: Int,
     attentionMinutes: Int
 ) {
+    val colors = IosTheme.colors
     val scope = rememberCoroutineScope()
     var endedSessions by remember { mutableStateOf<List<RestSessionEntity>>(emptyList()) }
     var selectedSessionId by remember { mutableStateOf<String?>(null) }
@@ -78,70 +75,72 @@ fun HistoricalReplaySection(
     val clockFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val selectedSession = endedSessions.firstOrNull { it.id == selectedSessionId }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (endedSessions.isEmpty()) {
-            Text(
-                text = "暂无已结束的休息会话可供回放",
-                style = MaterialTheme.typography.bodySmall,
-                color = IosPalette.LabelSecondary
-            )
+            IosGroupedSection {
+                IosSettingsRow(title = "暂无已结束的休息会话可供回放")
+            }
             return@Column
         }
 
-        Text("选择已结束休息会话", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
+        Text("选择场次", style = MaterialTheme.typography.labelMedium, color = colors.labelSecondary)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(endedSessions, key = { it.id }) { sess ->
                 val modeTag = if (sess.mode == "NIGHT") "夜间" else "小憩"
-                NocturneQuickChip(
+                IosFilterPill(
                     label = "$modeTag · ${shortFmt.format(Date(sess.startAtMillis))}",
                     selected = sess.id == selectedSessionId,
-                    accentColor = IosPalette.IceBlue,
+                    accentColor = colors.napTeal,
                     onClick = { selectedSessionId = sess.id }
                 )
             }
         }
 
-        Text("模拟策略与灵敏度", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
+        Text("模拟策略与灵敏度", style = MaterialTheme.typography.labelMedium, color = colors.labelSecondary)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(listOf(PolicyStrategy.SMART, PolicyStrategy.HIGH_ATTENTION, PolicyStrategy.LOW_ATTENTION, PolicyStrategy.NEVER_WAKE)) { st ->
-                NocturneQuickChip(
+                IosFilterPill(
                     label = UiFormatters.formatPolicyStrategyShort(st.name),
                     selected = simStrategy == st,
-                    accentColor = IosPalette.AccentBlue,
                     onClick = { simStrategy = st }
                 )
             }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(listOf("BALANCED" to "均衡", "CATCH_UP" to "补觉降噪", "ON_CALL" to "待命保守")) { (key, label) ->
-                NocturneQuickChip(
+                IosFilterPill(
                     label = label,
                     selected = simSensitivity == key,
-                    accentColor = IosPalette.Amber,
+                    accentColor = colors.orange,
                     onClick = { simSensitivity = key }
                 )
             }
         }
 
-        IosSettingsRow(
-            title = "允许重新发送给云端 AI",
-            subtitle = if (allowCloudReanalysis) "将上传本次历史事件上下文至已配置的云端接口" else "默认关闭：仅复用历史判定并本地重算时间",
-            trailing = {
-                Switch(
-                    checked = allowCloudReanalysis,
-                    onCheckedChange = { allowCloudReanalysis = it },
-                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = IosPalette.Amber)
-                )
-            }
-        )
+        IosGroupedSection {
+            IosSettingsRow(
+                title = "允许重新发往云端 AI",
+                titleTooltip = "关闭时仅复用历史判定并本地重算时间；开启则会重新上传该会话事件上下文。",
+                trailing = {
+                    IosSwitch(
+                        checked = allowCloudReanalysis,
+                        onCheckedChange = { allowCloudReanalysis = it },
+                        checkedColor = colors.orange
+                    )
+                }
+            )
+        }
 
-        Button(
+        IosPrimaryButton(
+            text = if (running) "隔离环境回放中..." else "运行历史回放（不响铃）",
+            icon = Icons.Default.PlayArrow,
             enabled = !running && selectedSession != null,
             onClick = {
-                val sess = selectedSession ?: return@Button
+                val sess = selectedSession ?: return@IosPrimaryButton
                 scope.launch {
                     running = true
                     report = withContext(Dispatchers.IO) {
+                        val currentSettings = container.settingsRepository.settings.first()
                         val events = container.database.eventDao().getEventsForSessionSync(sess.id)
                         val decisions = container.database.eventDao().getDecisionsForSessionSync(sess.id)
                         val zone = ZoneId.systemDefault()
@@ -167,7 +166,8 @@ fun HistoricalReplaySection(
                                 preparationMinutes = prepMinutes,
                                 safetyBufferMinutes = bufferMinutes,
                                 attentionWindowMinutes = attentionMinutes,
-                                allowCloudReanalysis = allowCloudReanalysis
+                                allowCloudReanalysis = allowCloudReanalysis,
+                                blockedConversationIds = currentSettings.aiBlockedConversationIds
                             ),
                             aiProvider = if (allowCloudReanalysis) container.aiProvider else null,
                             zoneId = zone
@@ -175,66 +175,61 @@ fun HistoricalReplaySection(
                     }
                     running = false
                 }
-            },
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Default.PlayArrow, contentDescription = null)
-            Text(if (running) "正在隔离环境回放..." else "运行历史会话回放（不触发真闹钟）")
-        }
+            }
+        )
 
         report?.let { rep ->
             if (!rep.sufficientData) {
                 Text(
                     text = rep.insufficientReason ?: "历史数据不足，无法模拟",
                     style = MaterialTheme.typography.bodySmall,
-                    color = IosPalette.Amber
+                    color = colors.orange
                 )
             } else {
-                NocturneGlassCard(cornerRadiusDp = 12) {
+                IosCard(cornerRadiusDp = 14) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "理论可安全延长睡眠：${rep.totalTheoreticalSleepGainMinutes} 分钟",
+                            text = "理论可安全延睡：${rep.totalTheoreticalSleepGainMinutes} 分钟",
                             style = MaterialTheme.typography.titleSmall,
-                            color = IosPalette.Green
+                            color = colors.green
                         )
                         Text(
-                            text = "不晚于最晚安全时间的前提下估算；共回放 ${rep.items.size} 项事件。",
+                            text = "不晚于最晚安全时间的前提下估算 · 回放 ${rep.items.size} 项事件",
                             style = MaterialTheme.typography.labelSmall,
-                            color = IosPalette.LabelSecondary
+                            color = colors.labelSecondary
                         )
                     }
                 }
                 rep.items.forEach { item ->
-                    NocturneGlassCard(cornerRadiusDp = 14) {
+                    IosCard(cornerRadiusDp = 14) {
                         Column(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(item.title, style = MaterialTheme.typography.titleSmall, color = IosPalette.LabelPrimary)
+                            Text(item.title, style = MaterialTheme.typography.titleSmall, color = colors.labelPrimary)
                             val histTime = item.historicalTargetWakeAtMillis?.let { clockFmt.format(Date(it)) } ?: "无"
                             val simTime = item.simulatedTargetWakeAtMillis?.let { clockFmt.format(Date(it)) } ?: "无"
                             Text(
                                 text = "历史：${UiFormatters.formatWakeAction(item.historicalAction)} ($histTime) → 模拟：${UiFormatters.formatWakeAction(item.simulatedAction.name)} ($simTime)",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = IosPalette.IceBlue
+                                color = colors.accentBlue
                             )
                             item.wakeDiffMinutes?.let { diff ->
                                 Text(
-                                    text = "唤醒时间差异：${if (diff >= 0) "+$diff" else "$diff"} 分钟（可延长 ${item.theoreticalSleepGainMinutes} 分钟）",
+                                    text = "时间差：${if (diff >= 0) "+$diff" else "$diff"} 分钟（可延睡 ${item.theoreticalSleepGainMinutes} 分钟）",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (item.theoreticalSleepGainMinutes > 0) IosPalette.Green else IosPalette.LabelSecondary
+                                    color = if (item.theoreticalSleepGainMinutes > 0) colors.green else colors.labelSecondary
                                 )
                             }
-                            Text("原因：${item.whyChanged}", style = MaterialTheme.typography.bodySmall, color = IosPalette.LabelSecondary)
+                            Text("原因：${item.whyChanged}", style = MaterialTheme.typography.bodySmall, color = colors.labelSecondary)
                             if (item.escalationEvidence.isNotEmpty()) {
                                 Text(
-                                    text = "证据线索：${item.escalationEvidence.joinToString(" | ")}",
+                                    text = "线索：${item.escalationEvidence.joinToString(" | ")}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = IosPalette.LabelTertiary
+                                    color = colors.labelTertiary
                                 )
                             }
                         }

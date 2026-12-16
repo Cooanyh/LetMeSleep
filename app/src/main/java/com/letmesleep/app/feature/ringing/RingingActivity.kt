@@ -1,13 +1,12 @@
 package com.letmesleep.app.feature.ringing
 
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -35,14 +34,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -52,12 +54,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +79,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,10 +89,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.letmesleep.app.LetMeSleepApp
+import com.letmesleep.app.MainActivity
 import com.letmesleep.app.data.alarm.AlarmRingingService
 import com.letmesleep.app.data.settings.AppSettings
-import com.letmesleep.app.ui.components.CompactStatusBadge
+import com.letmesleep.app.ui.components.IosStatusPill
 import com.letmesleep.app.ui.theme.LetMeSleepTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -93,15 +103,31 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val NocturneVoid = Color(0xFF07090E)
-private val WarmAmber = Color(0xFFF5A623)
-private val SoftAmber = Color(0xFFFFB340)
-private val MistGray = Color(0xFF9AA4B8)
-private val SubtleMist = Color(0xFF6B758A)
-private val GlassSurface = Color.White.copy(alpha = 0.06f)
-private val GlassBorder = Color.White.copy(alpha = 0.10f)
+private val LockscreenBlack = Color(0xFF000000)
+private val IosDarkOrange = Color(0xFFFF9F0A)
+private val MistGray = Color(0xFF98989F)
+private val SubtleMist = Color(0xFF636366)
+private val GlassCard = Color(0xFF1C1C1E).copy(alpha = 0.88f)
+private val HairlineBorder = Color(0xFF545458).copy(alpha = 0.55f)
+
+internal data class RingingPayload(
+    val alarmToken: String?,
+    val planId: String?,
+    val planType: String?,
+    val revision: Int,
+    val title: String,
+    val reason: String,
+    val latestSafeMillis: Long,
+    val repeatCount: Int,
+    val isTest: Boolean,
+    val pendingCount: Int = 0
+) {
+    val isEventWake: Boolean get() = !isTest && planType == "EVENT_WAKE"
+}
 
 class RingingActivity : ComponentActivity() {
+    private var payloadState by mutableStateOf<RingingPayload?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -118,41 +144,63 @@ class RingingActivity : ComponentActivity() {
             return
         }
         configureLockscreenTurnScreenOn()
-        val planId = intent.getStringExtra(EXTRA_PLAN_ID)
-        val revision = intent.getIntExtra(EXTRA_REVISION, 0)
-        val title = intent.getStringExtra(EXTRA_TITLE) ?: "唤醒闹钟"
-        val reason = intent.getStringExtra(EXTRA_REASON) ?: "到达计划唤醒时间"
-        val latestSafeMillis = intent.getLongExtra(EXTRA_LATEST_SAFE_MILLIS, -1L)
-        val repeatCount = intent.getIntExtra(EXTRA_REPEAT_COUNT, 0)
-        val isTest = intent.getBooleanExtra(EXTRA_IS_TEST, false)
-        if (planId != null) {
-            CoroutineScope(Dispatchers.IO).launch {
-                app.container.alarmExecutionTracker.recordRingingActivityShown(planId, revision)
-            }
-        }
+        val initialPayload = parseRingingPayload(intent)
+        payloadState = initialPayload
+        recordShownIfNeeded(app, initialPayload)
 
         val dateFmt = SimpleDateFormat("M月d日 EEEE", Locale.CHINA)
         val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
         val clockFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-        val canSnooze = !isTest &&
-            planId != null &&
-            repeatCount < MAX_SNOOZE_COUNT &&
-            latestSafeMillis > System.currentTimeMillis() + 60_000L
 
-        fun stopAndDismiss() {
-            AlarmRingingService.stop(this@RingingActivity)
-            app.container.alarmSoundPlayer.stopAlarmSound()
-            val nm = getSystemService(NotificationManager::class.java)
-            nm?.cancel(2001)
-            nm?.cancel(2002)
-            finish()
+        fun openBriefingIfUnlocked(endedSessionId: String?) {
+            if (endedSessionId.isNullOrBlank()) return
+            val km = getSystemService(KeyguardManager::class.java)
+            // Respect system lockscreen: never expose private newspaper over locked screen
+            if (km?.isKeyguardLocked == true) return
+            val openIntent = Intent(this@RingingActivity, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(MainActivity.EXTRA_OPEN_BRIEFING_SESSION_ID, endedSessionId)
+            }
+            runCatching { startActivity(openIntent) }
+        }
+
+        fun stopAndDismiss(
+            endedSessionId: String? = null,
+            completedPlanId: String? = null,
+            completedToken: String? = null,
+            wasTest: Boolean = false
+        ) {
+            val advancing = completedPlanId != null &&
+                endedSessionId == null &&
+                AlarmRingingService.hasPendingAlarms()
+            if (completedPlanId != null && endedSessionId == null) {
+                AlarmRingingService.completePlan(this@RingingActivity, completedPlanId, completedToken)
+            } else {
+                AlarmRingingService.stop(this@RingingActivity)
+                app.container.alarmSoundPlayer.stopAlarmSound()
+            }
+            if (wasTest) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    app.container.dndController.disableProbeRule()
+                }
+            }
+            if (!advancing) {
+                val nm = getSystemService(NotificationManager::class.java)
+                nm?.cancel(2001)
+                nm?.cancel(2002)
+                openBriefingIfUnlocked(endedSessionId)
+                finish()
+            }
         }
 
         setContent {
+            val payload = payloadState ?: return@setContent
             val scope = rememberCoroutineScope()
             val appSettings by app.container.settingsRepository.settings.collectAsState(initial = AppSettings())
-            var revealLockscreenDetail by remember { mutableStateOf(false) }
-            var snoozeMessage by remember { mutableStateOf("") }
+            val stateKey = payload.alarmToken ?: "${payload.planId}:${payload.revision}:${payload.repeatCount}:${payload.isTest}"
+            var revealLockscreenDetail by remember(stateKey) { mutableStateOf(false) }
+            var snoozeMessage by remember(stateKey) { mutableStateOf("") }
+            var actionInProgress by remember(stateKey) { mutableStateOf(false) }
             var snoozeTickMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
             LaunchedEffect(Unit) {
@@ -162,40 +210,34 @@ class RingingActivity : ComponentActivity() {
                 }
             }
 
-            val infinite = rememberInfiniteTransition(label = "ambient_breath")
+            val canSnooze = !payload.isTest &&
+                payload.planId != null &&
+                payload.repeatCount < MAX_SNOOZE_COUNT &&
+                payload.latestSafeMillis > snoozeTickMillis + 60_000L
+
+            val infinite = rememberInfiniteTransition(label = "ring_glow")
             val glowAlpha by infinite.animateFloat(
-                initialValue = 0.10f,
-                targetValue = 0.22f,
+                initialValue = 0.08f,
+                targetValue = 0.18f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(2400, easing = FastOutSlowInEasing),
+                    animation = tween(2200, easing = FastOutSlowInEasing),
                     repeatMode = RepeatMode.Reverse
                 ),
                 label = "glow_alpha"
             )
-            val badgeScale by infinite.animateFloat(
-                initialValue = 1.0f,
-                targetValue = 1.03f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(1800, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "badge_scale"
-            )
 
-            LetMeSleepTheme {
+            LetMeSleepTheme(darkTheme = true) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(NocturneVoid)
+                        .background(LockscreenBlack)
                 ) {
-                    // Subtle soft ambient glow behind upper clock area (no disconnected circles)
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val clockCenter = Offset(size.width * 0.5f, size.height * 0.24f)
+                        val clockCenter = Offset(size.width * 0.5f, size.height * 0.23f)
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    WarmAmber.copy(alpha = glowAlpha),
-                                    Color(0xFF1A2238).copy(alpha = glowAlpha * 0.6f),
+                                    IosDarkOrange.copy(alpha = glowAlpha),
                                     Color.Transparent
                                 ),
                                 center = clockCenter,
@@ -206,36 +248,37 @@ class RingingActivity : ComponentActivity() {
                         )
                     }
 
-                    Column(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
                             .statusBarsPadding()
                             .navigationBarsPadding()
-                            .padding(horizontal = 24.dp, vertical = 20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        CompactStatusBadge(
-                            text = if (isTest) "T0 测试闹钟" else "安全唤醒提醒",
-                            icon = Icons.Default.NotificationsActive,
-                            color = SoftAmber,
-                            modifier = Modifier.graphicsLayer {
-                                scaleX = badgeScale
-                                scaleY = badgeScale
-                            }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = maxHeight)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 24.dp, vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        IosStatusPill(
+                            text = if (payload.isTest) "测试闹钟" else "安全唤醒",
+                            color = IosDarkOrange,
+                            icon = Icons.Default.NotificationsActive
                         )
 
-                        Spacer(modifier = Modifier.height(32.dp))
-
+                        Spacer(modifier = Modifier.height(28.dp))
+                        val hideContent = !payload.isTest && appSettings.hideContentOnLockscreen && !revealLockscreenDetail
                         RingingClockHeader(clockFmt = clockFmt, dateFmt = dateFmt)
-
-                        Spacer(modifier = Modifier.height(32.dp))
+                        Spacer(modifier = Modifier.height(28.dp))
 
                         Text(
-                            text = title,
+                            text = if (hideContent) "安全唤醒" else payload.title,
                             style = MaterialTheme.typography.headlineSmall.copy(
                                 fontSize = 22.sp,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.SemiBold
                             ),
                             color = Color.White,
                             textAlign = TextAlign.Center,
@@ -243,41 +286,48 @@ class RingingActivity : ComponentActivity() {
                             overflow = TextOverflow.Ellipsis
                         )
 
-                        Spacer(modifier = Modifier.height(18.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
 
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(GlassSurface)
-                                .border(0.5.dp, GlassBorder, RoundedCornerShape(20.dp))
-                                .padding(horizontal = 20.dp, vertical = 18.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(GlassCard)
+                                .border(0.5.dp, HairlineBorder, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 18.dp, vertical = 16.dp)
                         ) {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                val hideContent = !isTest && appSettings.hideContentOnLockscreen && !revealLockscreenDetail
                                 Text(
-                                    text = "唤醒原因",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = SubtleMist
-                                )
-                                Text(
-                                    text = if (hideContent) "已开启锁屏隐私保护，隐藏消息全文" else reason,
+                                    text = if (hideContent) "已开启锁屏隐私保护，解锁后查看详情" else payload.reason,
                                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
                                     color = Color.White.copy(alpha = 0.92f)
                                 )
                                 if (hideContent) {
-                                    TextButton(onClick = { revealLockscreenDetail = true }) {
-                                        Text("查看详情", color = SoftAmber)
+                                    TextButton(onClick = {
+                                        val km = getSystemService(KeyguardManager::class.java)
+                                        if (km?.isKeyguardLocked == true) {
+                                            km.requestDismissKeyguard(
+                                                this@RingingActivity,
+                                                object : KeyguardManager.KeyguardDismissCallback() {
+                                                    override fun onDismissSucceeded() {
+                                                        runOnUiThread {
+                                                            revealLockscreenDetail = true
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        } else {
+                                            revealLockscreenDetail = true
+                                        }
+                                    }) {
+                                        Text("解锁后查看详情", color = IosDarkOrange)
                                     }
                                 }
-                                if (latestSafeMillis > 0L) {
-                                    HorizontalDivider(
-                                        thickness = 0.5.dp,
-                                        color = GlassBorder
-                                    )
+                                if (payload.latestSafeMillis > 0L) {
+                                    HorizontalDivider(thickness = 0.5.dp, color = HairlineBorder)
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -287,7 +337,7 @@ class RingingActivity : ComponentActivity() {
                                             Icon(
                                                 imageVector = Icons.Default.Schedule,
                                                 contentDescription = null,
-                                                tint = SoftAmber,
+                                                tint = IosDarkOrange,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
@@ -298,17 +348,24 @@ class RingingActivity : ComponentActivity() {
                                             )
                                         }
                                         Text(
-                                            text = "${timeFmt.format(Date(latestSafeMillis))} · ${MAX_SNOOZE_COUNT - repeatCount}次可延",
+                                            text = "${timeFmt.format(Date(payload.latestSafeMillis))} · 可延 ${(MAX_SNOOZE_COUNT - payload.repeatCount).coerceAtLeast(0)} 次",
                                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                            color = SoftAmber
+                                            color = IosDarkOrange
                                         )
                                     }
+                                }
+                                if (payload.pendingCount > 0) {
+                                    Text(
+                                        text = "另有 ${payload.pendingCount} 个重叠唤醒提醒待处理，停止当前后将自动继续提醒",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = IosDarkOrange
+                                    )
                                 }
                                 if (snoozeMessage.isNotEmpty()) {
                                     Text(
                                         text = snoozeMessage,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFFFF6B6B)
+                                        color = Color(0xFFFF453A)
                                     )
                                 }
                             }
@@ -319,67 +376,140 @@ class RingingActivity : ComponentActivity() {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 16.dp),
+                                .padding(bottom = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            SlideToStopBar(
-                                onSlideComplete = {
+                            val performStopAlarmAction = {
+                                if (!actionInProgress) {
+                                    actionInProgress = true
+                                    val active = payloadState ?: payload
                                     scope.launch {
-                                        if (planId != null) {
-                                            val plan = app.container.database.wakePlanDao().getPlanById(planId)
+                                        var endedSessionId: String? = null
+                                        val activePlanId = active.planId
+                                        if (activePlanId != null) {
+                                            val plan = app.container.database.wakePlanDao().getPlanById(activePlanId)
                                             if (plan != null) {
                                                 app.container.database.wakePlanDao().upsertPlan(plan.copy(state = "ACKNOWLEDGED"))
                                                 app.container.alarmExecutionTracker.recordUserStopped(plan.id, plan.revision)
-                                                app.container.restSessionManager.endActiveSession()
+                                                if (plan.planType == "SESSION_END") {
+                                                    endedSessionId = app.container.restSessionManager.endActiveSessionAndReturnId().getOrNull()
+                                                }
                                             }
                                         }
-                                        stopAndDismiss()
+                                        stopAndDismiss(
+                                            endedSessionId = endedSessionId,
+                                            completedPlanId = activePlanId,
+                                            completedToken = active.alarmToken,
+                                            wasTest = active.isTest
+                                        )
                                     }
                                 }
-                            )
-
-                            if (!isTest && planId != null) {
-                                val nextSnoozeLabel = clockFmt.format(
-                                    Date(minOf(snoozeTickMillis + 5 * 60_000L, latestSafeMillis))
+                            }
+                            key(stateKey) {
+                                SlideToStopBar(
+                                    promptLabel = if (payload.isEventWake) "滑动停止响铃（继续休息）" else "滑动停止闹钟",
+                                    onSlideComplete = performStopAlarmAction,
+                                    modifier = Modifier.semantics {
+                                        customActions = listOf(
+                                            CustomAccessibilityAction(label = "停止响铃") {
+                                                performStopAlarmAction()
+                                                true
+                                            }
+                                        )
+                                    }
                                 )
-                                Button(
-                                    enabled = canSnooze,
-                                    shape = RoundedCornerShape(18.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color.White.copy(alpha = 0.08f),
-                                        contentColor = Color.White,
-                                        disabledContainerColor = Color.White.copy(alpha = 0.04f),
-                                        disabledContentColor = SubtleMist
-                                    ),
+                            }
+
+                            TextButton(
+                                enabled = !actionInProgress,
+                                onClick = performStopAlarmAction,
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            ) {
+                                Text(
+                                    text = if (payload.isEventWake) "点此直接停止响铃" else "点此直接停止闹钟",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SubtleMist
+                                )
+                            }
+
+                            if (payload.isEventWake && payload.planId != null) {
+                                OutlinedButton(
+                                    enabled = !actionInProgress,
+                                    shape = RoundedCornerShape(14.dp),
                                     onClick = {
+                                        val active = payloadState ?: payload
+                                        val activePlanId = active.planId ?: return@OutlinedButton
+                                        actionInProgress = true
                                         scope.launch {
-                                            val now = System.currentTimeMillis()
-                                            val requestedSnooze = now + 5 * 60_000L
-                                            val clampedSnooze = minOf(requestedSnooze, latestSafeMillis)
-                                            if (clampedSnooze <= now + 30_000L) {
-                                                snoozeMessage = "已接近最晚安全时间，禁止继续稍后提醒"
-                                                return@launch
-                                            }
-                                            AlarmRingingService.stop(this@RingingActivity)
-                                            app.container.alarmSoundPlayer.stopAlarmSound()
-                                            val plan = app.container.database.wakePlanDao().getPlanById(planId)
+                                            val plan = app.container.database.wakePlanDao().getPlanById(activePlanId)
                                             if (plan != null) {
-                                                app.container.outboxProcessor.enqueueSchedule(
-                                                    plan.copy(
-                                                        targetAtMillis = clampedSnooze,
-                                                        repeatCount = plan.repeatCount + 1
-                                                    )
-                                                )
-                                                app.container.outboxProcessor.flushPending()
+                                                app.container.database.wakePlanDao().upsertPlan(plan.copy(state = "ACKNOWLEDGED"))
+                                                app.container.alarmExecutionTracker.recordUserStopped(plan.id, plan.revision)
                                             }
-                                            val nm = getSystemService(NotificationManager::class.java)
-                                            nm?.cancel(2002)
-                                            finish()
+                                            val endedSessionId = app.container.restSessionManager.endActiveSessionAndReturnId().getOrNull()
+                                            stopAndDismiss(
+                                                endedSessionId = endedSessionId,
+                                                completedPlanId = null,
+                                                completedToken = null,
+                                                wasTest = false
+                                            )
                                         }
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(52.dp)
+                                        .height(48.dp)
+                                ) {
+                                    Text("结束本次休息并查看枕边报", color = IosDarkOrange)
+                                }
+                            }
+
+                            if (!payload.isTest && payload.planId != null) {
+                                val nextSnoozeLabel = clockFmt.format(
+                                    Date(minOf(snoozeTickMillis + 5 * 60_000L, payload.latestSafeMillis))
+                                )
+                                Button(
+                                    enabled = canSnooze && !actionInProgress,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF2C2C2E),
+                                        contentColor = Color.White,
+                                        disabledContainerColor = Color(0xFF1C1C1E),
+                                        disabledContentColor = SubtleMist
+                                    ),
+                                    onClick = {
+                                        val active = payloadState ?: payload
+                                        val activePlanId = active.planId ?: return@Button
+                                        actionInProgress = true
+                                        scope.launch {
+                                            val now = System.currentTimeMillis()
+                                            val requestedSnooze = now + 5 * 60_000L
+                                            val clampedSnooze = minOf(requestedSnooze, active.latestSafeMillis)
+                                            if (clampedSnooze <= now + 30_000L) {
+                                                snoozeMessage = "已接近最晚安全时间，禁止继续稍后提醒"
+                                                actionInProgress = false
+                                                return@launch
+                                            }
+                                            val snoozeResult = app.container.outboxProcessor.scheduleSnooze(
+                                                planId = activePlanId,
+                                                snoozeTargetMillis = clampedSnooze
+                                            )
+                                            if (snoozeResult.isSuccess) {
+                                                stopAndDismiss(
+                                                    endedSessionId = null,
+                                                    completedPlanId = activePlanId,
+                                                    completedToken = active.alarmToken,
+                                                    wasTest = false
+                                                )
+                                            } else {
+                                                val err = snoozeResult.exceptionOrNull()?.message ?: "调度失败"
+                                                snoozeMessage = "稍后提醒调度失败（$err），当前闹钟保持响铃，请直接停止或结束休息"
+                                                actionInProgress = false
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
                                 ) {
                                     Text(
                                         text = if (canSnooze) {
@@ -392,6 +522,7 @@ class RingingActivity : ComponentActivity() {
                             }
                         }
                     }
+                    }
                 }
             }
         }
@@ -401,16 +532,43 @@ class RingingActivity : ComponentActivity() {
         super.onNewIntent(intent)
         val app = applicationContext as? LetMeSleepApp
         val token = intent.getStringExtra(EXTRA_ALARM_TOKEN)
-        if (app == null ||
-            (!AlarmRingingService.isRinging && !app.container.alarmSoundPlayer.isPlaying.value) ||
-            (token != null && token == AlarmRingingService.lastStoppedToken)
-        ) {
+        val isStopped = token != null && token == AlarmRingingService.lastStoppedToken
+        if (app == null || (!AlarmRingingService.isRinging && !app.container.alarmSoundPlayer.isPlaying.value)) {
             finish()
             return
         }
+        if (isStopped) {
+            if (payloadState == null) {
+                finish()
+            }
+            return
+        }
         setIntent(intent)
+        val updated = parseRingingPayload(intent)
+        payloadState = updated
         configureLockscreenTurnScreenOn()
+        recordShownIfNeeded(app, updated)
     }
+
+    private fun recordShownIfNeeded(app: LetMeSleepApp, payload: RingingPayload) {
+        val planId = payload.planId ?: return
+        CoroutineScope(Dispatchers.IO).launch {
+            app.container.alarmExecutionTracker.recordRingingActivityShown(planId, payload.revision)
+        }
+    }
+
+    internal fun parseRingingPayload(intent: Intent): RingingPayload = RingingPayload(
+        alarmToken = intent.getStringExtra(EXTRA_ALARM_TOKEN),
+        planId = intent.getStringExtra(EXTRA_PLAN_ID),
+        planType = intent.getStringExtra(EXTRA_PLAN_TYPE),
+        revision = intent.getIntExtra(EXTRA_REVISION, 0),
+        title = intent.getStringExtra(EXTRA_TITLE) ?: "唤醒闹钟",
+        reason = intent.getStringExtra(EXTRA_REASON) ?: "到达计划唤醒时间",
+        latestSafeMillis = intent.getLongExtra(EXTRA_LATEST_SAFE_MILLIS, -1L),
+        repeatCount = intent.getIntExtra(EXTRA_REPEAT_COUNT, 0),
+        isTest = intent.getBooleanExtra(EXTRA_IS_TEST, false),
+        pendingCount = intent.getIntExtra(EXTRA_PENDING_COUNT, 0)
+    )
 
     @Suppress("DEPRECATION")
     private fun configureLockscreenTurnScreenOn() {
@@ -429,6 +587,7 @@ class RingingActivity : ComponentActivity() {
     companion object {
         private const val MAX_SNOOZE_COUNT = 2
         const val EXTRA_PLAN_ID = "extra_plan_id"
+        const val EXTRA_PLAN_TYPE = "extra_plan_type"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_REASON = "extra_reason"
         const val EXTRA_LATEST_SAFE_MILLIS = "extra_latest_safe_millis"
@@ -436,6 +595,7 @@ class RingingActivity : ComponentActivity() {
         const val EXTRA_IS_TEST = "extra_is_test"
         const val EXTRA_REVISION = "extra_revision"
         const val EXTRA_ALARM_TOKEN = "extra_alarm_token"
+        const val EXTRA_PENDING_COUNT = "extra_pending_count"
     }
 }
 
@@ -454,8 +614,8 @@ private fun RingingClockHeader(
     Text(
         text = clockFmt.format(Date(nowMillis)),
         style = MaterialTheme.typography.displayLarge.copy(
-            fontSize = 86.sp,
-            lineHeight = 90.sp,
+            fontSize = 84.sp,
+            lineHeight = 88.sp,
             letterSpacing = (-3.0).sp,
             fontWeight = FontWeight.Light,
             fontFeatureSettings = "tnum"
@@ -475,11 +635,12 @@ private fun RingingClockHeader(
 @Composable
 private fun SlideToStopBar(
     onSlideComplete: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    promptLabel: String = "滑动停止闹钟"
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val thumbSizeDp = 58.dp
+    val thumbSizeDp = 56.dp
     val paddingDp = 5.dp
 
     var dragOffsetPx by remember { mutableFloatStateOf(0f) }
@@ -505,10 +666,10 @@ private fun SlideToStopBar(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(68.dp)
-            .clip(RoundedCornerShape(34.dp))
-            .background(Color.White.copy(alpha = 0.09f))
-            .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(34.dp))
+            .height(66.dp)
+            .clip(RoundedCornerShape(33.dp))
+            .background(Color(0xFF1C1C1E))
+            .border(0.5.dp, HairlineBorder, RoundedCornerShape(33.dp))
             .padding(paddingDp)
     ) {
         val maxDragPx = with(density) { (maxWidth - thumbSizeDp).toPx().coerceAtLeast(1f) }
@@ -523,27 +684,20 @@ private fun SlideToStopBar(
                     )
                     .height(thumbSizeDp)
                     .align(Alignment.CenterStart)
-                    .clip(RoundedCornerShape(29.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                WarmAmber.copy(alpha = 0.28f),
-                                WarmAmber.copy(alpha = 0.08f)
-                            )
-                        )
-                    )
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(IosDarkOrange.copy(alpha = 0.25f))
             )
         }
 
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 66.dp, end = 20.dp),
+                .padding(start = 64.dp, end = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
             Text(
-                text = if (completed) "已停止" else "滑动停止闹钟",
+                text = if (completed) "已停止" else promptLabel,
                 style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
                 color = Color.White.copy(alpha = (1f - progress * 1.4f).coerceIn(0.20f, 0.90f))
             )
@@ -604,7 +758,7 @@ private fun SlideToStopBar(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = "滑动停止",
-                tint = NocturneVoid,
+                tint = LockscreenBlack,
                 modifier = Modifier.size(28.dp)
             )
         }

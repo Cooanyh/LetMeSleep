@@ -21,6 +21,8 @@ object UiFormatters {
     private val isoTimestampRegex = Regex(
         """\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})"""
     )
+    private val sessionTagParensRegex = Regex("""\s*[（(]\s*session\s*=[^）)]+[）)]""")
+    private val sessionTagBareRegex = Regex("""\bsession\s*=\s*[a-zA-Z0-9-]+\b""")
     private val friendlyDateTimeFmt = DateTimeFormatter.ofPattern("MM月dd日 HH:mm")
     private val shortTimeFmt = DateTimeFormatter.ofPattern("MM-dd HH:mm")
     private val clockOnlyFmt = DateTimeFormatter.ofPattern("HH:mm")
@@ -260,6 +262,11 @@ object UiFormatters {
             policyTrace = policyTrace
         )
     }
+
+    fun sanitizeGapCause(cause: String): String = cause
+        .replace(sessionTagParensRegex, "")
+        .replace(sessionTagBareRegex, "")
+        .trim()
 
     fun friendlyDecisionSummary(
         action: String,
