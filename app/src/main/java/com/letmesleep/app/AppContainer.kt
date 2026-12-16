@@ -3,6 +3,7 @@ package com.letmesleep.app
 import android.content.Context
 import com.letmesleep.app.data.ai.OpenAiCompatibleAiProvider
 import com.letmesleep.app.data.alarm.AlarmChannels
+import com.letmesleep.app.data.alarm.AlarmExecutionTracker
 import com.letmesleep.app.data.alarm.AlarmSoundPlayer
 import com.letmesleep.app.data.alarm.OutboxProcessor
 import com.letmesleep.app.data.alarm.TestAlarmController
@@ -39,7 +40,8 @@ class AppContainer(context: Context) {
 
     val dndController = AppOwnedDndController(appContext)
     val wakeScheduler = WakeSchedulerImpl(appContext)
-    val outboxProcessor = OutboxProcessor(database.wakePlanDao(), wakeScheduler)
+    val alarmExecutionTracker = AlarmExecutionTracker(database.alarmExecutionDao())
+    val outboxProcessor = OutboxProcessor(database.wakePlanDao(), wakeScheduler, alarmExecutionTracker)
 
     val restSessionManager = RestSessionManager(
         restSessionDao = database.restSessionDao(),
@@ -49,7 +51,9 @@ class AppContainer(context: Context) {
         outboxProcessor = outboxProcessor,
         dndController = dndController,
         diagnostics = permissionDiagnostics,
-        alarmSoundPlayer = alarmSoundPlayer
+        alarmSoundPlayer = alarmSoundPlayer,
+        settingsRepository = settingsRepository,
+        alarmExecutionTracker = alarmExecutionTracker
     )
 
     val policyResolver = PolicyResolver()
@@ -69,6 +73,7 @@ class AppContainer(context: Context) {
         cipher = cipher,
         policyResolver = policyResolver,
         aggregationEngine = aggregationEngine,
+        database = database,
         onWakeActionReady = { sessionId, guardMode, eventId, revision, action, targetMillis, latestSafeMillis, title, reason ->
             restSessionManager.handleWakeAction(
                 sessionId = sessionId,
@@ -86,7 +91,11 @@ class AppContainer(context: Context) {
 
     val messageAnalysisDispatcher = MessageAnalysisDispatcher(
         executor = messageAnalysisPipeline,
-        maxConcurrentAiCalls = 3
+        maxConcurrentAiCalls = 3,
+        analysisTaskDao = database.analysisTaskDao(),
+        restSessionDao = database.restSessionDao(),
+        coverageGapDao = database.coverageGapDao(),
+        groupDebounceMillis = 3_000L
     )
 
     val notificationIngestor: NotificationIngestor = NotificationIngestorImpl(
@@ -97,6 +106,7 @@ class AppContainer(context: Context) {
         settingsRepository = settingsRepository,
         listenerTracker = listenerConnectionTracker,
         cipher = cipher,
+        analysisTaskDao = database.analysisTaskDao(),
         onMessagePersisted = { messageId ->
             messageAnalysisDispatcher.enqueue(messageId)
         }

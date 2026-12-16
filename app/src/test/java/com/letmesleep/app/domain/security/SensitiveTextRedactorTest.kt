@@ -28,4 +28,24 @@ class SensitiveTextRedactorTest {
         val raw = "明天09:00前提交实验报告，预计需要30分钟，地点在3号楼204室"
         assertEquals(raw, SensitiveTextRedactor.redact(raw))
     }
+
+    @Test
+    fun `redacts email, url query params, landline, account id and anonymizes labels`() {
+        val raw = "联系邮箱 alice@example.com，链接 https://x.com/auth?token=secret123，座机 010-12345678，QQ: 987654321"
+        val redacted = SensitiveTextRedactor.redact(raw)
+
+        assertFalse(redacted.contains("alice@example.com"))
+        assertFalse(redacted.contains("secret123"))
+        assertFalse(redacted.contains("010-12345678"))
+        assertFalse(redacted.contains("987654321"))
+        assertTrue(redacted.contains("[邮箱已脱敏]"))
+        assertTrue(redacted.contains("https://x.com/auth?[参数已脱敏]"))
+        assertTrue(redacted.contains("[电话已脱敏]"))
+        assertTrue(redacted.contains("[账号已脱敏]"))
+
+        val map = mutableMapOf<String, String>()
+        assertEquals("联系人-1", SensitiveTextRedactor.anonymizeLabel("张老师", "联系人", map))
+        assertEquals("联系人-1", SensitiveTextRedactor.anonymizeLabel("张老师", "联系人", map))
+        assertEquals("联系人-2", SensitiveTextRedactor.anonymizeLabel("李同学", "联系人", map))
+    }
 }

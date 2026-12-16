@@ -18,6 +18,10 @@ class LocalCipher(
     private val keyAlias: String = DEFAULT_KEY_ALIAS
 ) : TextCipher {
 
+    @Volatile
+    private var cachedKey: SecretKey? = null
+    private val keyLock = Any()
+
     override fun encrypt(plainText: String): String {
         if (plainText.isEmpty()) return ""
         return runCatching {
@@ -52,23 +56,30 @@ class LocalCipher(
     }
 
     private fun getExistingKey(): SecretKey? {
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        return ks.getKey(keyAlias, null) as? SecretKey
+        cachedKey?.let { return it }
+        return synchronized(keyLock) {
+            cachedKey?.let { return@synchronized it }
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            (ks.getKey(keyAlias, null) as? SecretKey)?.also { cachedKey = it }
+        }
     }
 
     private fun getOrCreateKey(): SecretKey {
         getExistingKey()?.let { return it }
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        val spec = KeyGenParameterSpec.Builder(
-            keyAlias,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-        generator.init(spec)
-        return generator.generateKey()
+        return synchronized(keyLock) {
+            getExistingKey()?.let { return@synchronized it }
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            val spec = KeyGenParameterSpec.Builder(
+                keyAlias,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            generator.init(spec)
+            generator.generateKey().also { cachedKey = it }
+        }
     }
 
     companion object {

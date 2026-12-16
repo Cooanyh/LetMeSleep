@@ -15,12 +15,16 @@ class DataRetentionManager(
 
         database.notificationDao().deleteMessagesOlderThan(rawCutoff)
         database.notificationDao().deleteRecordsOlderThan(rawCutoff)
+        database.analysisTaskDao().deleteOlderThan(rawCutoff)
         database.eventDao().deleteDecisionsOlderThan(summaryCutoff)
         database.eventDao().deleteEventsOlderThan(summaryCutoff)
         database.restSessionDao().deleteOlderThan(summaryCutoff)
+        database.alarmExecutionDao().deleteOlderThan(summaryCutoff)
+        database.alarmExecutionDao().trimToLimit(MAX_ALARM_EXECUTION_RECORDS)
     }
 
     companion object {
         private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
+        private const val MAX_ALARM_EXECUTION_RECORDS = 200
     }
 }

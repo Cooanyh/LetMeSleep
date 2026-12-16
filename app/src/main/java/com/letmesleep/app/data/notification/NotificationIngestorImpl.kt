@@ -1,5 +1,7 @@
 package com.letmesleep.app.data.notification
 
+import com.letmesleep.app.data.db.AnalysisTaskDao
+import com.letmesleep.app.data.db.AnalysisTaskEntity
 import com.letmesleep.app.data.db.ConversationEntity
 import com.letmesleep.app.data.db.CoverageGapDao
 import com.letmesleep.app.data.db.CoverageGapEntity
@@ -41,8 +43,12 @@ class NotificationIngestorImpl(
     private val listenerTracker: ListenerConnectionTracker,
     private val cipher: TextCipher,
     private val parserRegistry: NotificationParserRegistry = NotificationParserRegistry(),
+    private val analysisTaskDao: AnalysisTaskDao? = null,
     private val onMessagePersisted: (suspend (messageId: String) -> Unit)? = null
 ) : NotificationIngestor {
+    private val decryptCache = object : LinkedHashMap<String, String>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 256
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queue = Channel<NotificationSnapshot>(capacity = QUEUE_CAPACITY)
@@ -140,6 +146,7 @@ class NotificationIngestorImpl(
 
         val messageId = UUID.randomUUID().toString()
         val encryptedContent = cipher.encrypt(parsed.content)
+        val nowMillis = System.currentTimeMillis()
         notificationDao.insertMessage(
             MessageEntity(
                 id = messageId,
@@ -152,6 +159,19 @@ class NotificationIngestorImpl(
                 visibility = parsed.contentVisibility.name,
                 receivedAtMillis = parsed.receivedAtMillis,
                 fingerprint = parsed.fingerprint
+            )
+        )
+        analysisTaskDao?.insertIfAbsent(
+            AnalysisTaskEntity(
+                messageId = messageId,
+                sessionId = activeSession?.id,
+                conversationId = conversationId,
+                state = "PENDING",
+                priority = 0,
+                attempts = 0,
+                lastError = null,
+                createdAtMillis = nowMillis,
+                updatedAtMillis = nowMillis
             )
         )
 
@@ -192,7 +212,11 @@ class NotificationIngestorImpl(
                 val sourceApp = runCatching { SourceApp.valueOf(conv?.app ?: "OTHER") }.getOrDefault(SourceApp.OTHER)
                 val pkg = recordPkgMap[msg.notificationRecordId]
                     ?: sourceApp.packageNames.firstOrNull().orEmpty()
-                val decrypted = cipher.decrypt(msg.contentEncrypted) ?: "(密钥不可用，无法解密)"
+                val cacheKey = "${msg.id}:${msg.contentEncrypted.hashCode()}"
+                val cachedPlain = synchronized(decryptCache) { decryptCache[cacheKey] }
+                val decrypted = cachedPlain ?: (cipher.decrypt(msg.contentEncrypted) ?: "(密钥不可用，无法解密)").also {
+                    synchronized(decryptCache) { decryptCache[cacheKey] = it }
+                }
                 CapturedMessageView(
                     id = msg.id,
                     packageName = pkg,
@@ -213,7 +237,9 @@ class NotificationIngestorImpl(
     }
 
     override suspend fun clearAllCapturedData() {
+        synchronized(decryptCache) { decryptCache.clear() }
         notificationDao.clearAllNotificationData()
+        analysisTaskDao?.deleteAll()
         coverageGapDao.deleteAll()
     }
 

@@ -96,17 +96,23 @@ object AlarmChannels {
     }
 
     fun inspectUrgentChannel(context: Context): Pair<Boolean, String> {
+        val (ready, _, detail) = inspectUrgentChannelDetails(context)
+        return ready to detail
+    }
+
+    fun inspectUrgentChannelDetails(context: Context): Triple<Boolean, Boolean, String> {
         val manager = context.getSystemService(NotificationManager::class.java)
-            ?: return false to "NotificationManager 不可用"
+            ?: return Triple(false, false, "NotificationManager 不可用")
         val channel = manager.getNotificationChannel(getActiveUrgentChannelId(context))
-            ?: return false to "闹钟通知渠道尚未创建"
+            ?: return Triple(false, false, "闹钟通知渠道尚未创建")
         if (channel.importance == NotificationManager.IMPORTANCE_NONE) {
-            return false to "闹钟通知渠道已被用户在系统设置中关闭"
+            return Triple(false, false, "闹钟通知渠道已被用户在系统设置中关闭")
         }
         if (channel.importance < NotificationManager.IMPORTANCE_HIGH) {
-            return false to "闹钟通知渠道重要性低于 HIGH（可能无法弹出全屏/声音提醒）"
+            return Triple(false, channel.canBypassDnd(), "闹钟通知渠道重要性低于 HIGH（可能无法弹出全屏/声音提醒）")
         }
-        return true to "渠道就绪（重要性=${channel.importance}，允许绕过勿扰=${channel.canBypassDnd()}）"
+        val bypassDnd = channel.canBypassDnd()
+        return Triple(true, bypassDnd, "渠道就绪（重要性=${channel.importance}，允许绕过勿扰=${bypassDnd}）")
     }
 
     private fun buildUrgentChannel(channelId: String): NotificationChannel {

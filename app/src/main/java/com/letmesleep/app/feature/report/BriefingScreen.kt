@@ -45,6 +45,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -136,6 +137,15 @@ fun BriefingScreen(
         activeSessionId?.let { container.database.coverageGapDao().observeForSession(it) }
             ?: flowOf(emptyList())
     }.collectAsState(initial = emptyList())
+
+    val alarmExecutions by remember(container, activeSessionId) {
+        activeSessionId?.let { container.database.alarmExecutionDao().observeForSession(it) }
+            ?: flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+
+    val watchIntentMatches = remember(events) {
+        events.filter { it.matchedWatchIntent }
+    }
 
     val latestDecisionByEvent = remember(decisions) {
         decisions.groupBy { it.eventId }.mapValues { (_, list) -> list.first() }
@@ -387,6 +397,11 @@ fun BriefingScreen(
                             )
                         }
                         if (currentFeedback == WakeFeedbackType.FALSE_WAKE) {
+                            Text(
+                                text = "提示：若此群本身重要（如导员/课程群）只是叫早了，建议保持「智能联合判断」，并在「设置 → 个人身份与关联背景」补充课表与作息时间（例如：周三3.4节10:00上课）。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = IosPalette.LabelSecondary
+                            )
                             Button(
                                 onClick = {
                                     scope.launch {
@@ -409,6 +424,15 @@ fun BriefingScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("采纳建议：将该会话设为「尽量静默」")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    feedbackBanner = "已保留当前智能策略，建议在设置中补充课表/作息背景减少早叫"
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("保持智能策略（仅记作误唤醒样本）")
                             }
                         } else if (currentFeedback == WakeFeedbackType.MISSED_WAKE) {
                             Button(
@@ -778,6 +802,42 @@ fun BriefingScreen(
             }
         }
 
+        val watchSnapshot = activeDisplaySession?.watchIntentSnapshot
+        if (!watchSnapshot.isNullOrBlank()) {
+            item {
+                val hitCount = watchIntentMatches.size
+                val stillActive = activeDisplaySession.state in setOf("STARTING", "ACTIVE", "DEGRADED", "RECOVERING")
+                IosGroupedSection(
+                    header = "睡前交代追踪",
+                    footer = if (hitCount > 0) "已高亮命中本次睡前交代的消息与依据" else null
+                ) {
+                    IosSettingsRow(
+                        icon = Icons.Default.AutoAwesome,
+                        iconTint = if (hitCount > 0) IosPalette.Amber else IosPalette.IceBlue,
+                        title = if (hitCount > 0) {
+                            "已命中睡前交代（${hitCount} 条相关事项）"
+                        } else if (stillActive) {
+                            "仍在等待匹配消息..."
+                        } else {
+                            "本次休息未命中相关消息"
+                        },
+                        subtitle = "交代内容：$watchSnapshot"
+                    )
+                    watchIntentMatches.forEach { ev ->
+                        IosInsetDivider()
+                        IosSettingsRow(
+                            title = ev.title,
+                            subtitle = ev.watchIntentEvidence?.takeIf { it.isNotBlank() } ?: ev.reason,
+                            valueText = "查看详情",
+                            valueColor = IosPalette.Amber,
+                            showChevron = true,
+                            onClick = { selectedEvent = ev }
+                        )
+                    }
+                }
+            }
+        }
+
         if (mutedEvents.isNotEmpty()) {
             item {
                 IosGroupedSection(
@@ -796,6 +856,53 @@ fun BriefingScreen(
                             event = ev,
                             statusLine = statusLine,
                             onClick = { selectedEvent = ev }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (alarmExecutions.isNotEmpty()) {
+            item {
+                IosGroupedSection(
+                    header = "闹钟执行记录 (${alarmExecutions.size})",
+                    footer = "严格区分已注册、系统已触发、音频已播放与用户已确认；无证据字段显示为未知"
+                ) {
+                    alarmExecutions.take(15).forEachIndexed { idx, rec ->
+                        if (idx > 0) IosInsetDivider()
+                        val statusLabel = when (rec.status) {
+                            "REGISTERED" -> "计划已注册"
+                            "SYSTEM_TRIGGERED" -> "系统已触发"
+                            "AUDIO_PLAYED" -> "音频已播放"
+                            "USER_ACKNOWLEDGED" -> "用户已确认听到"
+                            "CANCELLED" -> "已取消"
+                            "EXPIRED" -> "已过期"
+                            "FAILED" -> "调度失败"
+                            "IGNORED_STALE" -> "过期已忽略"
+                            else -> "未知"
+                        }
+                        val delayLabel = rec.actualDelayMillis?.let { "${it / 1000.0}s" } ?: "未知"
+                        val screenLabel = when (rec.screenStateAtTrigger) {
+                            "INTERACTIVE" -> "亮屏"
+                            "NON_INTERACTIVE" -> "熄屏"
+                            else -> "未知"
+                        }
+                        val subtitle = buildString {
+                            append("类型=${rec.planType} · 计划=${clockOnlyFmt.format(Date(rec.targetAtMillis))}")
+                            append(" · 延迟=$delayLabel · 屏幕=$screenLabel")
+                            rec.audioFailureReason?.let { append(" · 音频异常=$it") }
+                            rec.terminationReason?.let { append(" · 说明=$it") }
+                        }
+                        IosSettingsRow(
+                            icon = Icons.Default.Alarm,
+                            iconTint = when (rec.status) {
+                                "USER_ACKNOWLEDGED", "AUDIO_PLAYED" -> IosPalette.Green
+                                "FAILED" -> IosPalette.Red
+                                else -> IosPalette.Amber
+                            },
+                            title = "$statusLabel (rev ${rec.revision})",
+                            subtitle = subtitle,
+                            valueText = timeFmt.format(Date(rec.updatedAtMillis))
                         )
                     }
                 }
@@ -824,7 +931,7 @@ fun BriefingScreen(
                         Column {
                             decisions.take(20).forEach { log ->
                                 IosInsetDivider()
-                                val parsed = UiFormatters.parseDecisionParts(log.reason)
+                                val parsed = remember(log.id, log.reason) { UiFormatters.parseDecisionParts(log.reason) }
                                 val actionTitle = buildString {
                                     append(UiFormatters.formatWakeAction(log.action))
                                     if (log.targetWakeAtMillis != null && log.action.contains("WAKE")) {

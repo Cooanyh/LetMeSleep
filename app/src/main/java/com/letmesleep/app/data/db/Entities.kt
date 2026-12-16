@@ -5,7 +5,10 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "rest_sessions")
+@Entity(
+    tableName = "rest_sessions",
+    indices = [Index(value = ["state", "startAtMillis"])]
+)
 data class RestSessionEntity(
     @PrimaryKey val id: String,
     val mode: String, // NIGHT | NAP
@@ -15,14 +18,26 @@ data class RestSessionEntity(
     val actualEndAtMillis: Long?,
     val state: String, // IDLE | STARTING | ACTIVE | ENDING | COMPLETED | DEGRADED | FAILED | RECOVERING
     val policySnapshotJson: String,
-    val health: String // HEALTHY | DEGRADED | UNKNOWN
+    val health: String, // HEALTHY | DEGRADED | UNKNOWN
+    val watchIntentSnapshot: String? = null,
+    val watchIntentOneTime: Boolean = false,
+    val aiRequestCount: Int = 0,
+    val aiSuccessCount: Int = 0,
+    val aiFailureCount: Int = 0,
+    val aiTimeoutCount: Int = 0,
+    val aiRetryCount: Int = 0,
+    val aiFallbackCount: Int = 0,
+    val aiPromptTokens: Int? = null,
+    val aiCompletionTokens: Int? = null,
+    val aiTotalTokens: Int? = null
 )
 
 @Entity(
     tableName = "notification_records",
     indices = [
         Index(value = ["notificationKey", "postedAtMillis"]),
-        Index(value = ["packageName", "postedAtMillis"])
+        Index(value = ["packageName", "postedAtMillis"]),
+        Index(value = ["postedAtMillis"])
     ]
 )
 data class NotificationRecordEntity(
@@ -36,7 +51,10 @@ data class NotificationRecordEntity(
 
 @Entity(
     tableName = "conversations",
-    indices = [Index(value = ["app", "conversationKey"], unique = true)]
+    indices = [
+        Index(value = ["app", "conversationKey"], unique = true),
+        Index(value = ["app", "displayName", "identityConfidence"])
+    ]
 )
 data class ConversationEntity(
     @PrimaryKey val id: String,
@@ -65,7 +83,10 @@ data class SenderAliasEntity(
     indices = [
         Index(value = ["conversationId", "receivedAtMillis"]),
         Index(value = ["fingerprint"]),
-        Index(value = ["sessionId"])
+        Index(value = ["sessionId"]),
+        Index(value = ["receivedAtMillis"]),
+        Index(value = ["sessionId", "receivedAtMillis"]),
+        Index(value = ["fingerprint", "receivedAtMillis"])
     ]
 )
 data class MessageEntity(
@@ -97,7 +118,13 @@ data class SourcePolicyEntity(
 
 @Entity(
     tableName = "events",
-    indices = [Index(value = ["sessionId", "status"])]
+    indices = [
+        Index(value = ["sessionId", "status"]),
+        Index(value = ["sessionId", "conversationId", "status", "updatedAtMillis"]),
+        Index(value = ["conversationId", "status", "updatedAtMillis"]),
+        Index(value = ["sessionId", "updatedAtMillis"]),
+        Index(value = ["updatedAtMillis"])
+    ]
 )
 data class EventEntity(
     @PrimaryKey val id: String,
@@ -113,7 +140,9 @@ data class EventEntity(
     val revision: Int,
     val requiresUser: String, // YES | NO | UNKNOWN
     val reason: String,
-    val updatedAtMillis: Long
+    val updatedAtMillis: Long,
+    val matchedWatchIntent: Boolean = false,
+    val watchIntentEvidence: String? = null
 )
 
 @Entity(
@@ -137,7 +166,11 @@ data class EventEvidenceEntity(
 
 @Entity(
     tableName = "decision_logs",
-    indices = [Index(value = ["eventId", "createdAtMillis"])]
+    indices = [
+        Index(value = ["eventId", "createdAtMillis"]),
+        Index(value = ["sessionId", "createdAtMillis"]),
+        Index(value = ["createdAtMillis"])
+    ]
 )
 data class DecisionLogEntity(
     @PrimaryKey val id: String,
@@ -151,14 +184,19 @@ data class DecisionLogEntity(
     val validationStatus: String, // VALID | INVALID_SCHEMA | INVALID_CROSS_FIELD | FALLBACK
     val action: String,
     val targetWakeAtMillis: Long?,
-    val createdAtMillis: Long
+    val createdAtMillis: Long,
+    val promptTokens: Int? = null,
+    val completionTokens: Int? = null,
+    val totalTokens: Int? = null
 )
 
 @Entity(
     tableName = "wake_plans",
     indices = [
         Index(value = ["sessionId", "state"]),
-        Index(value = ["eventId"])
+        Index(value = ["eventId"]),
+        Index(value = ["state", "targetAtMillis"]),
+        Index(value = ["sessionId", "targetAtMillis"])
     ]
 )
 data class WakePlanEntity(
@@ -192,7 +230,10 @@ data class OutboxOperationEntity(
 
 @Entity(
     tableName = "coverage_gaps",
-    indices = [Index(value = ["startAtMillis"])]
+    indices = [
+        Index(value = ["startAtMillis"]),
+        Index(value = ["sessionId", "startAtMillis"])
+    ]
 )
 data class CoverageGapEntity(
     @PrimaryKey val id: String,
@@ -201,4 +242,53 @@ data class CoverageGapEntity(
     val endAtMillis: Long?,
     val cause: String,
     val severity: String // HIGH | MEDIUM | LOW
+)
+
+@Entity(
+    tableName = "analysis_tasks",
+    indices = [
+        Index(value = ["state", "createdAtMillis"]),
+        Index(value = ["conversationId", "state"])
+    ]
+)
+data class AnalysisTaskEntity(
+    @PrimaryKey val messageId: String,
+    val sessionId: String?,
+    val conversationId: String,
+    val state: String, // PENDING | RUNNING | COMPLETED | FAILED | SKIPPED | EXPIRED
+    val priority: Int, // 0=normal, 1=urgent fast path
+    val attempts: Int = 0,
+    val lastError: String? = null,
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long
+)
+
+@Entity(
+    tableName = "alarm_execution_records",
+    indices = [
+        Index(value = ["sessionId", "createdAtMillis"]),
+        Index(value = ["planId", "revision"]),
+        Index(value = ["updatedAtMillis"])
+    ]
+)
+data class AlarmExecutionRecordEntity(
+    @PrimaryKey val id: String,
+    val sessionId: String?,
+    val planId: String,
+    val revision: Int,
+    val planType: String, // EVENT_WAKE | SESSION_END | TEST_ALARM
+    val createdAtMillis: Long,
+    val targetAtMillis: Long,
+    val scheduleSuccess: Boolean? = null,
+    val callbackArrivedAtMillis: Long? = null,
+    val foregroundServiceStartedAtMillis: Long? = null,
+    val audioStartedAtMillis: Long? = null,
+    val audioFailureReason: String? = null,
+    val screenStateAtTrigger: String = "UNKNOWN", // UNKNOWN | INTERACTIVE | NON_INTERACTIVE
+    val ringingActivityShownAtMillis: Long? = null,
+    val userStoppedAtMillis: Long? = null,
+    val actualDelayMillis: Long? = null,
+    val status: String, // REGISTERED | SYSTEM_TRIGGERED | AUDIO_PLAYED | USER_ACKNOWLEDGED | CANCELLED | EXPIRED | FAILED | IGNORED_STALE
+    val terminationReason: String? = null,
+    val updatedAtMillis: Long
 )

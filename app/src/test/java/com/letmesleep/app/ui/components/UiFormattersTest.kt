@@ -70,9 +70,8 @@ class UiFormattersTest {
             "影子演练：若开启真实值守，会在 06:15 提前叫醒你",
             UiFormatters.friendlyDecisionSummary("SHADOW_SCHEDULE_WAKE", wakeAt, zone)
         )
-        assertEquals(
-            "无需打扰睡眠，仅为你记入本次休息简报",
-            UiFormatters.friendlyDecisionSummary("IGNORE_TO_SUMMARY", null, zone)
-        )
+        assertEquals("无需打扰睡眠，仅为你记入本次休息简报", UiFormatters.friendlyDecisionSummary("IGNORE_TO_SUMMARY", null, zone))
+        assertEquals("有时限", UiFormatters.formatUrgencyLabel("TIME_BOUND"))
+        assertEquals("可稍后", UiFormatters.formatUrgencyLabel("CAN_WAIT"))
     }
 }

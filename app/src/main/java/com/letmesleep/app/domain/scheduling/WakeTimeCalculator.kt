@@ -91,7 +91,17 @@ class WakeTimeCalculator(
         }
 
         if (latestSafe == null) {
-            return if (input.requiresUser == TriState.YES && input.risk == EventRisk.HIGH) {
+            val normalWake = input.reliableNormalWakeAt
+            return if (input.urgency == EventUrgency.CAN_WAIT && normalWake != null && normalWake.isAfter(now)) {
+                WakeCalculationResult(
+                    action = WakeAction.DEFER_TO_SESSION_END,
+                    targetWakeAt = null,
+                    latestSafeWakeAt = normalWake,
+                    withinAttentionWindow = false,
+                    highlightInBriefing = true,
+                    explanation = "可稍后处理的事项且无早于计划起床的截止时间，延后至计划起床 (${formatLocal(normalWake)}) 后在简报突出提示。"
+                )
+            } else if (input.requiresUser == TriState.YES && input.risk == EventRisk.HIGH) {
                 WakeCalculationResult(
                     action = WakeAction.WAKE_IMMEDIATE,
                     targetWakeAt = now,

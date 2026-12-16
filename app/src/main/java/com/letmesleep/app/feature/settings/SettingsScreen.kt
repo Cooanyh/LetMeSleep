@@ -265,20 +265,28 @@ fun SettingsScreen(
     }
 
     if (showAiPreviewDialog) {
-        val sampleText = "您的验证码为 482910，手机号 13800138000，明早 09:00 前提交实验报告。"
-        val previewJson = remember(settings.redactSensitiveBeforeAi) {
-            container.aiProvider.buildUploadPreviewJson(sampleText, settings.redactSensitiveBeforeAi)
+        val sampleText = "您的验证码为 482910，手机号 13800138000，邮箱 test@example.com，明早 09:00 前提交实验报告。"
+        val (previewJson, maskedFields) = remember(settings.redactSensitiveBeforeAi, settings.privacyLevel) {
+            container.aiProvider.buildUploadPreview(
+                sampleMessage = sampleText,
+                redact = settings.redactSensitiveBeforeAi,
+                privacyLevel = settings.privacyLevel
+            )
         }
         AlertDialog(
             onDismissRequest = { showAiPreviewDialog = false },
             containerColor = IosPalette.DeepNightSurface,
-            title = { Text("云端 AI 上传字段预览") },
+            title = { Text("云端 AI 上传字段预览 (${settings.privacyLevel})") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = if (settings.redactSensitiveBeforeAi) "已开启本地脱敏，以下为实际发送的 JSON 结构示例：" else "当前未开启脱敏，以下为实际发送的 JSON 结构示例：",
+                        text = if (maskedFields.isNotEmpty()) {
+                            "已遮蔽/保护项：${maskedFields.joinToString("、")}"
+                        } else {
+                            "当前未开启脱敏，以下为实际发送的 JSON 结构示例："
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = IosPalette.LabelSecondary
+                        color = IosPalette.Green
                     )
                     Text(
                         text = previewJson,
@@ -511,7 +519,9 @@ fun SettingsScreen(
                                 onClick = {
                                     scope.launch {
                                         val encryptedKey = if (apiKeyInput.isNotBlank()) {
-                                            container.cipher.encrypt(apiKeyInput.trim())
+                                            withContext(Dispatchers.IO) {
+                                                container.cipher.encrypt(apiKeyInput.trim())
+                                            }
                                         } else {
                                             null
                                         }
@@ -534,7 +544,9 @@ fun SettingsScreen(
                                     scope.launch {
                                         statusMsg = "正在测试连接..."
                                         val encryptedKey = if (apiKeyInput.isNotBlank()) {
-                                            container.cipher.encrypt(apiKeyInput.trim())
+                                            withContext(Dispatchers.IO) {
+                                                container.cipher.encrypt(apiKeyInput.trim())
+                                            }
                                         } else {
                                             null
                                         }
@@ -644,8 +656,10 @@ fun SettingsScreen(
                                         locations = profileLocations.trim(),
                                         extraContext = profileExtra.trim()
                                     )
-                                    val jsonStr = Json.encodeToString(profile)
-                                    val encrypted = container.cipher.encrypt(jsonStr)
+                                    val encrypted = withContext(Dispatchers.IO) {
+                                        val jsonStr = Json.encodeToString(profile)
+                                        container.cipher.encrypt(jsonStr)
+                                    }
                                     container.settingsRepository.updateUserProfile(encrypted)
                                     statusMsg = "个人身份与关联背景已加密保存"
                                 }
@@ -1092,6 +1106,43 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("保存并立即清理过期数据") }
+                }
+                IosInsetDivider(startPaddingDp = 16)
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("隐私保护等级", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val levels = listOf(
+                            "STANDARD" to "标准(脱敏)",
+                            "STRICT" to "严格(匿名化)",
+                            "LOCAL_ONLY" to "仅本地(禁云端)"
+                        )
+                        items(levels) { (key, label) ->
+                            NocturneQuickChip(
+                                label = label,
+                                selected = settings.privacyLevel == key,
+                                accentColor = if (key == "LOCAL_ONLY") IosPalette.Green else IosPalette.IceBlue,
+                                onClick = {
+                                    scope.launch { container.settingsRepository.updatePrivacyControls(privacyLevel = key) }
+                                }
+                            )
+                        }
+                    }
+                    Text("单次休息 AI 调用预算上限", style = MaterialTheme.typography.labelMedium, color = IosPalette.LabelSecondary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf(10, 30, 60, 100)) { budget ->
+                            NocturneQuickChip(
+                                label = "${budget} 次",
+                                selected = settings.maxAiCallsPerSession == budget,
+                                accentColor = IosPalette.Amber,
+                                onClick = {
+                                    scope.launch { container.settingsRepository.updateMaxAiCallsPerSession(budget) }
+                                }
+                            )
+                        }
+                    }
                 }
                 IosInsetDivider(startPaddingDp = 16)
                 IosSettingsRow(

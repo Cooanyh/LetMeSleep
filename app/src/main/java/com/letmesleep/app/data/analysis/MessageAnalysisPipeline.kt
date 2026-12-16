@@ -1,10 +1,12 @@
 package com.letmesleep.app.data.analysis
 
+import androidx.room.withTransaction
 import com.letmesleep.app.data.db.ConversationEntity
 import com.letmesleep.app.data.db.DecisionLogEntity
 import com.letmesleep.app.data.db.EventDao
 import com.letmesleep.app.data.db.EventEntity
 import com.letmesleep.app.data.db.EventEvidenceEntity
+import com.letmesleep.app.data.db.LetMeSleepDatabase
 import com.letmesleep.app.data.db.MessageEntity
 import com.letmesleep.app.data.db.NotificationDao
 import com.letmesleep.app.data.db.RestSessionDao
@@ -20,6 +22,7 @@ import com.letmesleep.app.domain.analysis.EventAggregationEngine
 import com.letmesleep.app.domain.analysis.EventMatcher
 import com.letmesleep.app.domain.analysis.EventRisk
 import com.letmesleep.app.domain.analysis.UserProfileContext
+import com.letmesleep.app.domain.security.SensitiveTextRedactor
 import kotlinx.serialization.json.Json
 import com.letmesleep.app.domain.model.IdentityConfidence
 import com.letmesleep.app.domain.model.SourceApp
@@ -48,15 +51,37 @@ data class PreparedMessageAnalysis(
     val resolvedPolicy: ResolvedPolicy
 )
 
+private data class PreAnalysisSnapshot(
+    val sessionId: String,
+    val conversationId: String,
+    val triggerMessageId: String,
+    val guardMode: String,
+    val candidateRevisions: Map<String, Int>,
+    val allowedEventIds: Set<String>
+)
+
+private data class CommitResult(
+    val shouldTriggerWake: Boolean,
+    val eventId: String,
+    val revision: Int,
+    val title: String,
+    val reason: String,
+    val action: WakeAction,
+    val targetMillis: Long?,
+    val latestSafeMillis: Long?
+)
+
 class MessageAnalysisPipeline(
     private val notificationDao: NotificationDao,
     private val restSessionDao: RestSessionDao,
     private val sourcePolicyDao: SourcePolicyDao,
     private val eventDao: EventDao,
-    private val settingsRepository: AppSettingsRepository,
+    private val settingsRepository: AppSettingsRepository? = null,
     private val cipher: TextCipher,
     private val policyResolver: PolicyResolver,
     private val aggregationEngine: EventAggregationEngine,
+    private val database: LetMeSleepDatabase? = null,
+    private val settingsProvider: (suspend () -> AppSettings)? = null,
     private val onWakeActionReady: (suspend (
         sessionId: String,
         guardMode: String,
@@ -80,7 +105,8 @@ class MessageAnalysisPipeline(
             messageId = messageId,
             conversationId = prepared.conv.id,
             strategy = prepared.resolvedPolicy.strategy,
-            payload = prepared
+            payload = prepared,
+            isGroupChat = prepared.conv.type == "GROUP"
         )
     }
 
@@ -101,7 +127,9 @@ class MessageAnalysisPipeline(
         val sender = triggerMsg.senderId?.let { notificationDao.getSenderAliasById(it) }
 
         val mode = runCatching { RestMode.valueOf(activeSession.mode) }.getOrDefault(RestMode.NIGHT)
-        val settings = settingsRepository.settings.first()
+        val settings = settingsProvider?.invoke()
+            ?: settingsRepository?.settings?.first()
+            ?: AppSettings()
         val rules = sourcePolicyDao.getAllEnabled().mapNotNull { entity ->
             runCatching {
                 SourcePolicyRule(
@@ -160,6 +188,14 @@ class MessageAnalysisPipeline(
         }
         val candidateEventId = UUID.randomUUID().toString()
         val candidateRevision = 1
+        val snapshot = PreAnalysisSnapshot(
+            sessionId = activeSession.id,
+            conversationId = conv.id,
+            triggerMessageId = messageId,
+            guardMode = activeSession.guardMode,
+            candidateRevisions = activeEventsInDb.associate { it.id to it.revision },
+            allowedEventIds = activeEventsInDb.map { it.id }.toSet()
+        )
 
         val convMessages = notificationDao.getRecentMessagesForConversationSince(conv.id, activeSession.startAtMillis)
             .sortedBy { it.receivedAtMillis }
@@ -207,8 +243,8 @@ class MessageAnalysisPipeline(
             userProfile = userProfile,
             activeEvents = activeEventSummaries,
             isPrivateChat = conv.type == "PRIVATE",
-            watchIntent = settings.watchIntentText,
-            allowCloudAi = conv.id !in settings.aiBlockedConversationIds,
+            watchIntent = activeSession.watchIntentSnapshot ?: settings.watchIntentText,
+            allowCloudAi = settings.privacyLevel != "LOCAL_ONLY" && conv.id !in settings.aiBlockedConversationIds,
             sensitivityPreset = settings.guardSensitivityPreset
         )
 
@@ -226,13 +262,33 @@ class MessageAnalysisPipeline(
             )
         }
 
+        val liveSessionBeforeAi = restSessionDao.getById(snapshot.sessionId)
+        val budgetExceeded = (liveSessionBeforeAi?.aiRequestCount ?: activeSession.aiRequestCount) >= settings.maxAiCallsPerSession
+
         val outcome = aggregationEngine.evaluate(
             request = request,
             currentRevisionProvider = { candidateRevision },
             priorRisk = priorRisk,
             reliableNormalWakeAt = activeSession.plannedEndAtMillis?.let { Instant.ofEpochMilli(it) },
-            wakeConfig = wakeConfig
+            wakeConfig = wakeConfig,
+            budgetExceeded = budgetExceeded
         )
+
+        if (outcome.aiRequestAttempted || outcome.validationStatus.contains("FALLBACK")) {
+            val isFallback = outcome.validationStatus.contains("FALLBACK") || outcome.validationStatus.startsWith("INVALID")
+            restSessionDao.recordAiCallOutcome(
+                sessionId = snapshot.sessionId,
+                requests = if (outcome.aiRequestAttempted) 1 else 0,
+                successes = if (outcome.aiSucceeded) 1 else 0,
+                failures = if (outcome.aiRequestAttempted && !outcome.aiSucceeded) 1 else 0,
+                timeouts = if (outcome.aiTimeoutOrRateLimit) 1 else 0,
+                retries = outcome.aiRetryCount,
+                fallbacks = if (isFallback) 1 else 0,
+                promptTokens = outcome.tokenUsage?.promptTokens,
+                completionTokens = outcome.tokenUsage?.completionTokens,
+                totalTokens = outcome.tokenUsage?.totalTokens
+            )
+        }
 
         val d = outcome.decision
         val matchedEventId = EventMatcher.resolveTargetEventId(
@@ -241,73 +297,202 @@ class MessageAnalysisPipeline(
             activeEvents = activeEventSummaries,
             isFallback = outcome.validationStatus != "VALID"
         )
-        val matchedEntity = matchedEventId?.let { id ->
-            eventDao.getEventById(id) ?: activeEventsInDb.firstOrNull { it.id == id }
+
+        val commitBlock: suspend () -> CommitResult? = {
+            val liveSession = restSessionDao.getById(snapshot.sessionId)
+            val liveMsg = notificationDao.getMessageById(snapshot.triggerMessageId)
+            if (liveSession == null ||
+                liveSession.state !in setOf("STARTING", "ACTIVE", "DEGRADED", "RECOVERING") ||
+                liveMsg == null
+            ) {
+                null
+            } else if (!outcome.accepted || outcome.validationStatus == "STALE_DISCARDED") {
+                eventDao.insertDecisionLog(
+                    DecisionLogEntity(
+                        id = UUID.randomUUID().toString(),
+                        requestId = requestId,
+                        sessionId = liveSession.id,
+                        eventId = matchedEventId ?: candidateEventId,
+                        eventRevision = snapshot.candidateRevisions[matchedEventId] ?: 1,
+                        model = outcome.modelUsed,
+                        outcome = "STALE_DISCARDED",
+                        reason = "AI 响应已过期被丢弃",
+                        validationStatus = "STALE_DISCARDED",
+                        action = "NONE",
+                        targetWakeAtMillis = null,
+                        createdAtMillis = System.currentTimeMillis(),
+                        promptTokens = outcome.tokenUsage?.promptTokens,
+                        completionTokens = outcome.tokenUsage?.completionTokens,
+                        totalTokens = outcome.tokenUsage?.totalTokens
+                    )
+                )
+                null
+            } else {
+                // Re-resolve latest policy in case user changed rule to NEVER_WAKE while AI was in flight
+                val latestRules = sourcePolicyDao.getAllEnabled().mapNotNull { entity ->
+                    runCatching {
+                        SourcePolicyRule(
+                            id = entity.id,
+                            scopeType = PolicyScopeType.valueOf(entity.scopeType),
+                            scopeId = entity.scopeId,
+                            mode = PolicyModeScope.valueOf(entity.mode),
+                            strategy = PolicyStrategy.valueOf(entity.strategy),
+                            enabled = entity.enabled
+                        )
+                    }.getOrNull()
+                }
+                val sender = liveMsg.senderId?.let { notificationDao.getSenderAliasById(it) }
+                val latestPolicy = policyResolver.resolve(
+                    source = MessageSource(
+                        app = runCatching { SourceApp.valueOf(conv.app) }.getOrDefault(SourceApp.OTHER),
+                        conversationId = conv.id,
+                        senderId = sender?.id,
+                        senderConfidence = runCatching {
+                            IdentityConfidence.valueOf(sender?.identityConfidence ?: "UNKNOWN")
+                        }.getOrDefault(IdentityConfidence.UNKNOWN),
+                        senderUserConfirmed = sender?.userConfirmed ?: false
+                    ),
+                    mode = mode,
+                    rules = latestRules
+                )
+
+                val matchedEntity = if (matchedEventId != null) {
+                    if (matchedEventId !in snapshot.allowedEventIds) {
+                        null
+                    } else {
+                        val liveEvent = eventDao.getEventById(matchedEventId)
+                        // Never resurrect deleted events, never overwrite closed/cancelled/newer-revision events
+                        if (liveEvent == null ||
+                            liveEvent.sessionId != snapshot.sessionId ||
+                            liveEvent.conversationId != snapshot.conversationId ||
+                            liveEvent.status in setOf("CANCELLED", "RESOLVED") ||
+                            liveEvent.revision != snapshot.candidateRevisions[matchedEventId]
+                        ) {
+                            eventDao.insertDecisionLog(
+                                DecisionLogEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    requestId = requestId,
+                                    sessionId = liveSession.id,
+                                    eventId = matchedEventId,
+                                    eventRevision = liveEvent?.revision ?: (snapshot.candidateRevisions[matchedEventId] ?: 1),
+                                    model = outcome.modelUsed,
+                                    outcome = "STALE_DISCARDED",
+                                    reason = "目标事件已删除、关闭或版本已更新，丢弃过期 AI 响应",
+                                    validationStatus = "STALE_DISCARDED",
+                                    action = "NONE",
+                                    targetWakeAtMillis = null,
+                                    createdAtMillis = System.currentTimeMillis(),
+                                    promptTokens = outcome.tokenUsage?.promptTokens,
+                                    completionTokens = outcome.tokenUsage?.completionTokens,
+                                    totalTokens = outcome.tokenUsage?.totalTokens
+                                )
+                            )
+                            null
+                        } else {
+                            liveEvent
+                        }
+                    }
+                } else {
+                    null
+                }
+
+                // If matchedEventId was non-null but invalidated above, abort
+                if (matchedEventId != null && matchedEntity == null) {
+                    null
+                } else {
+                    val finalEventId = matchedEntity?.id ?: candidateEventId
+                    val finalRevision = (matchedEntity?.revision ?: 0) + 1
+                    val rawTitle = d.eventTitle?.trim()?.takeIf { it.isNotEmpty() }
+                        ?.let { "${conv.displayName} · $it" }
+                        ?: matchedEntity?.title
+                        ?: "${conv.displayName} · ${triggerMsg.senderLabel}"
+                    val sanitizedTitle = SensitiveTextRedactor.redact(rawTitle)
+                    val sanitizedReason = SensitiveTextRedactor.redact(d.reason)
+                    val sanitizedEvidence = d.watchIntentEvidence?.let { SensitiveTextRedactor.redact(it) }
+
+                    val forcedSilence = latestPolicy.strategy == PolicyStrategy.NEVER_WAKE
+                    val effectiveWake = if (forcedSilence) null else outcome.wakeResult
+                    val effectiveAction = effectiveWake?.action ?: WakeAction.IGNORE_TO_SUMMARY
+                    val targetMillis = effectiveWake?.targetWakeAt?.toEpochMilli()
+                    val latestSafeMillis = effectiveWake?.latestSafeWakeAt?.toEpochMilli()
+
+                    eventDao.upsertEvent(
+                        EventEntity(
+                            id = finalEventId,
+                            sessionId = liveSession.id,
+                            conversationId = conv.id,
+                            title = sanitizedTitle,
+                            status = d.eventStatus.name,
+                            risk = if (forcedSilence) "LOW" else d.risk.name,
+                            urgency = if (forcedSilence) "CAN_WAIT" else d.urgency.name,
+                            completionDeadlineAtIso = d.completionDeadlineAt,
+                            interventionDeadlineAtIso = d.interventionDeadlineAt,
+                            estimatedMaxMinutes = d.estimatedDurationMinutes?.max,
+                            revision = finalRevision,
+                            requiresUser = if (forcedSilence) "NO" else d.requiresUser.name,
+                            reason = if (forcedSilence) "等待期间规则已切换为硬静默，仅入摘要" else sanitizedReason,
+                            updatedAtMillis = System.currentTimeMillis(),
+                            matchedWatchIntent = d.matchedWatchIntent,
+                            watchIntentEvidence = sanitizedEvidence
+                        )
+                    )
+                    eventDao.insertEvidence(
+                        EventEvidenceEntity(
+                            eventId = finalEventId,
+                            messageId = messageId,
+                            relationType = if (matchedEntity == null) "PRIMARY" else "CONTEXT"
+                        )
+                    )
+                    eventDao.insertDecisionLog(
+                        DecisionLogEntity(
+                            id = UUID.randomUUID().toString(),
+                            requestId = requestId,
+                            sessionId = liveSession.id,
+                            eventId = finalEventId,
+                            eventRevision = finalRevision,
+                            model = outcome.modelUsed,
+                            outcome = effectiveAction.name,
+                            reason = SensitiveTextRedactor.redact("${d.reason} | ${effectiveWake?.explanation.orEmpty()} | 策略:${latestPolicy.trace.lastOrNull().orEmpty()}"),
+                            validationStatus = outcome.validationStatus,
+                            action = if (liveSession.guardMode == "SHADOW") "SHADOW_${effectiveAction.name}" else effectiveAction.name,
+                            targetWakeAtMillis = targetMillis,
+                            createdAtMillis = System.currentTimeMillis(),
+                            promptTokens = outcome.tokenUsage?.promptTokens,
+                            completionTokens = outcome.tokenUsage?.completionTokens,
+                            totalTokens = outcome.tokenUsage?.totalTokens
+                        )
+                    )
+                    CommitResult(
+                        shouldTriggerWake = !forcedSilence && effectiveWake != null,
+                        eventId = finalEventId,
+                        revision = finalRevision,
+                        title = sanitizedTitle,
+                        reason = sanitizedReason,
+                        action = effectiveAction,
+                        targetMillis = targetMillis,
+                        latestSafeMillis = latestSafeMillis
+                    )
+                }
+            }
         }
-        val finalEventId = matchedEntity?.id ?: candidateEventId
-        val finalRevision = (matchedEntity?.revision ?: 0) + 1
-        val resolvedTitle = d.eventTitle?.trim()?.takeIf { it.isNotEmpty() }
-            ?.let { "${conv.displayName} · $it" }
-            ?: matchedEntity?.title
-            ?: "${conv.displayName} · ${triggerMsg.senderLabel}"
 
-        eventDao.upsertEvent(
-            EventEntity(
-                id = finalEventId,
-                sessionId = activeSession.id,
-                conversationId = conv.id,
-                title = resolvedTitle,
-                status = d.eventStatus.name,
-                risk = d.risk.name,
-                urgency = d.urgency.name,
-                completionDeadlineAtIso = d.completionDeadlineAt,
-                interventionDeadlineAtIso = d.interventionDeadlineAt,
-                estimatedMaxMinutes = d.estimatedDurationMinutes?.max,
-                revision = finalRevision,
-                requiresUser = d.requiresUser.name,
-                reason = d.reason,
-                updatedAtMillis = System.currentTimeMillis()
-            )
-        )
-        eventDao.insertEvidence(
-            EventEvidenceEntity(
-                eventId = finalEventId,
-                messageId = messageId,
-                relationType = if (matchedEntity == null) "PRIMARY" else "CONTEXT"
-            )
-        )
+        val committed = if (database != null) {
+            database.withTransaction { commitBlock() }
+        } else {
+            commitBlock()
+        }
 
-        val wake = outcome.wakeResult
-        val targetMillis = wake?.targetWakeAt?.toEpochMilli()
-        val latestSafeMillis = wake?.latestSafeWakeAt?.toEpochMilli()
-        eventDao.insertDecisionLog(
-            DecisionLogEntity(
-                id = UUID.randomUUID().toString(),
-                requestId = requestId,
-                sessionId = activeSession.id,
-                eventId = finalEventId,
-                eventRevision = finalRevision,
-                model = outcome.modelUsed,
-                outcome = wake?.action?.name ?: "IGNORE_TO_SUMMARY",
-                reason = "${d.reason} | ${wake?.explanation.orEmpty()} | 策略:${resolvedPolicy.trace.lastOrNull().orEmpty()}",
-                validationStatus = outcome.validationStatus,
-                action = if (activeSession.guardMode == "SHADOW") "SHADOW_${wake?.action?.name ?: "NONE"}" else (wake?.action?.name ?: "NONE"),
-                targetWakeAtMillis = targetMillis,
-                createdAtMillis = System.currentTimeMillis()
-            )
-        )
-
-        if (wake != null) {
+        if (committed != null && committed.shouldTriggerWake) {
             onWakeActionReady?.invoke(
-                activeSession.id,
-                activeSession.guardMode,
-                finalEventId,
-                finalRevision,
-                wake.action,
-                targetMillis,
-                latestSafeMillis,
-                resolvedTitle,
-                d.reason
+                snapshot.sessionId,
+                snapshot.guardMode,
+                committed.eventId,
+                committed.revision,
+                committed.action,
+                committed.targetMillis,
+                committed.latestSafeMillis,
+                committed.title,
+                committed.reason
             )
         }
     }

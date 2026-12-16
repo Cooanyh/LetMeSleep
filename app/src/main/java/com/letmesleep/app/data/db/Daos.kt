@@ -36,6 +36,34 @@ interface RestSessionDao {
 
     @Query("DELETE FROM rest_sessions")
     suspend fun deleteAll()
+
+    @Query(
+        """
+        UPDATE rest_sessions SET
+            aiRequestCount = aiRequestCount + :requests,
+            aiSuccessCount = aiSuccessCount + :successes,
+            aiFailureCount = aiFailureCount + :failures,
+            aiTimeoutCount = aiTimeoutCount + :timeouts,
+            aiRetryCount = aiRetryCount + :retries,
+            aiFallbackCount = aiFallbackCount + :fallbacks,
+            aiPromptTokens = CASE WHEN :promptTokens IS NULL THEN aiPromptTokens ELSE COALESCE(aiPromptTokens, 0) + :promptTokens END,
+            aiCompletionTokens = CASE WHEN :completionTokens IS NULL THEN aiCompletionTokens ELSE COALESCE(aiCompletionTokens, 0) + :completionTokens END,
+            aiTotalTokens = CASE WHEN :totalTokens IS NULL THEN aiTotalTokens ELSE COALESCE(aiTotalTokens, 0) + :totalTokens END
+        WHERE id = :sessionId
+        """
+    )
+    suspend fun recordAiCallOutcome(
+        sessionId: String,
+        requests: Int,
+        successes: Int,
+        failures: Int,
+        timeouts: Int,
+        retries: Int,
+        fallbacks: Int,
+        promptTokens: Int?,
+        completionTokens: Int?,
+        totalTokens: Int?
+    )
 }
 
 @Dao
@@ -225,6 +253,18 @@ interface WakePlanDao {
     @Query("SELECT * FROM wake_plans WHERE sessionId = :sessionId AND state IN ('PENDING', 'SCHEDULED')")
     suspend fun getActivePlansForSession(sessionId: String): List<WakePlanEntity>
 
+    @Query("SELECT * FROM wake_plans WHERE sessionId = :sessionId AND state = 'FIRING'")
+    suspend fun getFiringPlansForSession(sessionId: String): List<WakePlanEntity>
+
+    @Query("UPDATE wake_plans SET state = 'FIRING' WHERE id = :planId AND revision = :expectedRevision AND state = 'SCHEDULED'")
+    suspend fun claimPlanForFiring(planId: String, expectedRevision: Int): Int
+
+    @Query("SELECT EXISTS(SELECT 1 FROM outbox_operations WHERE state = 'PENDING' AND operation = :operation AND (payload = :planId OR payload LIKE :planPrefix))")
+    suspend fun hasPendingOutboxForPlan(planId: String, operation: String, planPrefix: String): Boolean
+
+    @Query("SELECT COUNT(*) FROM outbox_operations WHERE state = 'PENDING'")
+    fun observePendingOutboxCount(): Flow<Int>
+
     @Query("SELECT * FROM wake_plans WHERE state IN ('PENDING', 'SCHEDULED') ORDER BY targetAtMillis ASC")
     fun observeActivePlans(): Flow<List<WakePlanEntity>>
 
@@ -259,5 +299,71 @@ interface CoverageGapDao {
     suspend fun closeOpenGaps(endAtMillis: Long)
 
     @Query("DELETE FROM coverage_gaps")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface AnalysisTaskDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(task: AnalysisTaskEntity): Long
+
+    @Query("SELECT * FROM analysis_tasks WHERE messageId = :messageId LIMIT 1")
+    suspend fun getByMessageId(messageId: String): AnalysisTaskEntity?
+
+    @Query("SELECT * FROM analysis_tasks WHERE state IN ('PENDING', 'RUNNING') ORDER BY priority DESC, createdAtMillis ASC LIMIT :limit")
+    suspend fun getRecoverableTasks(limit: Int = 128): List<AnalysisTaskEntity>
+
+    @Query("SELECT * FROM analysis_tasks WHERE state = 'PENDING' AND conversationId = :conversationId ORDER BY createdAtMillis ASC")
+    suspend fun getPendingForConversation(conversationId: String): List<AnalysisTaskEntity>
+
+    @Query("UPDATE analysis_tasks SET state = :state, attempts = :attempts, lastError = :lastError, updatedAtMillis = :updatedAtMillis WHERE messageId = :messageId")
+    suspend fun updateStatus(
+        messageId: String,
+        state: String,
+        attempts: Int,
+        lastError: String?,
+        updatedAtMillis: Long
+    )
+
+    @Query("SELECT COUNT(*) FROM analysis_tasks WHERE sessionId = :sessionId AND state IN ('PENDING', 'RUNNING')")
+    fun observePendingCountForSession(sessionId: String): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM analysis_tasks WHERE sessionId = :sessionId AND state = 'FAILED'")
+    fun observeFailedCountForSession(sessionId: String): Flow<Int>
+
+    @Query("DELETE FROM analysis_tasks WHERE updatedAtMillis < :cutoffMillis")
+    suspend fun deleteOlderThan(cutoffMillis: Long)
+
+    @Query("DELETE FROM analysis_tasks")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface AlarmExecutionDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(record: AlarmExecutionRecordEntity)
+
+    @Query("SELECT * FROM alarm_execution_records WHERE planId = :planId AND revision = :revision ORDER BY updatedAtMillis DESC LIMIT 1")
+    suspend fun getLatestForPlan(planId: String, revision: Int): AlarmExecutionRecordEntity?
+
+    @Query("SELECT * FROM alarm_execution_records WHERE planId = :planId ORDER BY updatedAtMillis DESC LIMIT 1")
+    suspend fun getLatestByPlanId(planId: String): AlarmExecutionRecordEntity?
+
+    @Query("SELECT * FROM alarm_execution_records WHERE sessionId = :sessionId ORDER BY createdAtMillis DESC")
+    fun observeForSession(sessionId: String): Flow<List<AlarmExecutionRecordEntity>>
+
+    @Query("SELECT * FROM alarm_execution_records ORDER BY createdAtMillis DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 50): Flow<List<AlarmExecutionRecordEntity>>
+
+    @Query("SELECT * FROM alarm_execution_records ORDER BY createdAtMillis DESC LIMIT :limit")
+    suspend fun getRecent(limit: Int = 50): List<AlarmExecutionRecordEntity>
+
+    @Query("DELETE FROM alarm_execution_records WHERE updatedAtMillis < :cutoffMillis")
+    suspend fun deleteOlderThan(cutoffMillis: Long)
+
+    @Query("DELETE FROM alarm_execution_records WHERE id NOT IN (SELECT id FROM alarm_execution_records ORDER BY createdAtMillis DESC LIMIT :keepLimit)")
+    suspend fun trimToLimit(keepLimit: Int = 200)
+
+    @Query("DELETE FROM alarm_execution_records")
     suspend fun deleteAll()
 }

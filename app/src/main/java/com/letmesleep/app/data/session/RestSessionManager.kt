@@ -1,5 +1,6 @@
 package com.letmesleep.app.data.session
 
+import com.letmesleep.app.data.alarm.AlarmExecutionTracker
 import com.letmesleep.app.data.alarm.AlarmSoundPlayer
 import com.letmesleep.app.data.alarm.OutboxProcessor
 import com.letmesleep.app.data.db.CoverageGapDao
@@ -12,7 +13,12 @@ import com.letmesleep.app.data.db.WakePlanEntity
 import com.letmesleep.app.data.diagnostics.PermissionDiagnostics
 import com.letmesleep.app.data.dnd.DndController
 import com.letmesleep.app.data.dnd.DndResult
+import com.letmesleep.app.data.settings.AppSettings
+import com.letmesleep.app.data.settings.AppSettingsRepository
+import com.letmesleep.app.domain.model.AppDndRuleStatus
+import com.letmesleep.app.domain.model.CapabilityStatus
 import com.letmesleep.app.domain.model.ListenerConnectionState
+import com.letmesleep.app.domain.model.SystemHealthSnapshot
 import com.letmesleep.app.domain.policy.RestMode
 import com.letmesleep.app.domain.scheduling.WakeAction
 import com.letmesleep.app.domain.session.GuardMode
@@ -20,6 +26,7 @@ import com.letmesleep.app.domain.session.RestSessionStateMachine
 import com.letmesleep.app.domain.session.SessionStartOutcome
 import com.letmesleep.app.domain.session.SessionStartRequest
 import com.letmesleep.app.domain.session.SessionState
+import kotlinx.coroutines.flow.firstOrNull
 import java.util.UUID
 
 class RestSessionManager(
@@ -31,7 +38,10 @@ class RestSessionManager(
     private val dndController: DndController,
     private val diagnostics: PermissionDiagnostics? = null,
     private val alarmSoundPlayer: AlarmSoundPlayer? = null,
-    private val stateMachine: RestSessionStateMachine = RestSessionStateMachine()
+    private val stateMachine: RestSessionStateMachine = RestSessionStateMachine(),
+    private val settingsRepository: AppSettingsRepository? = null,
+    private val alarmExecutionTracker: AlarmExecutionTracker? = null,
+    private val healthProvider: (suspend (AppDndRuleStatus) -> SystemHealthSnapshot)? = null
 ) {
     suspend fun startSession(
         mode: RestMode,
@@ -41,8 +51,16 @@ class RestSessionManager(
     ): Result<RestSessionEntity> {
         val existing = restSessionDao.getActiveSession()
         val currentState = existing?.let { runCatching { SessionState.valueOf(it.state) }.getOrNull() }
-        val health = diagnostics?.inspect(dndController.inspectStatus())
-            ?: return Result.failure(IllegalStateException("PermissionDiagnostics 未初始化"))
+        val settings = settingsRepository?.settings?.firstOrNull() ?: AppSettings()
+        val dndStatus = dndController.inspectStatus()
+        val health = when {
+            healthProvider != null -> healthProvider.invoke(dndStatus)
+            diagnostics != null && settingsRepository != null ->
+                diagnostics.inspectAndSyncVerification(settingsRepository, settings, dndStatus)
+            diagnostics != null ->
+                diagnostics.inspect(dndStatus, settings = settings)
+            else -> return Result.failure(IllegalStateException("PermissionDiagnostics 未初始化"))
+        }
 
         val now = System.currentTimeMillis()
         val maxCapMillis = now + maxSafetyCapMinutes * 60_000L
@@ -75,7 +93,9 @@ class RestSessionManager(
             actualEndAtMillis = null,
             state = SessionState.STARTING.name,
             policySnapshotJson = "{\"mode\":\"${mode.name}\",\"guard\":\"${ready.effectiveGuardMode.name}\"}",
-            health = health.overallHealth.name
+            health = health.overallHealth.name,
+            watchIntentSnapshot = settings.watchIntentText.takeIf { it.isNotBlank() },
+            watchIntentOneTime = settings.watchIntentOneTime
         )
         restSessionDao.upsert(session)
 
@@ -184,6 +204,9 @@ class RestSessionManager(
                 actualEndAtMillis = System.currentTimeMillis()
             )
         )
+        if (active.watchIntentOneTime) {
+            settingsRepository?.clearWatchIntentIfOneTime()
+        }
         return Result.success(Unit)
     }
 
@@ -198,9 +221,19 @@ class RestSessionManager(
         title: String,
         reason: String
     ) {
-        val session = restSessionDao.getById(sessionId)
+        val session = restSessionDao.getById(sessionId) ?: return
+        if (session.state !in setOf(
+                SessionState.STARTING.name,
+                SessionState.ACTIVE.name,
+                SessionState.DEGRADED.name,
+                SessionState.RECOVERING.name
+            )
+        ) {
+            return
+        }
+
         val exceedsPlannedWake = action == WakeAction.SCHEDULE_WAKE &&
-            session?.plannedEndAtMillis != null &&
+            session.plannedEndAtMillis != null &&
             (targetWakeAtMillis ?: Long.MAX_VALUE) >= session.plannedEndAtMillis
 
         // Cancel older plans for the same event whenever event updates/cancels/defers/exceeds wakeup
@@ -215,13 +248,21 @@ class RestSessionManager(
             }
         }
 
-        if (guardMode != GuardMode.REAL.name || exceedsPlannedWake) {
+        if (guardMode != GuardMode.REAL.name || session.guardMode != GuardMode.REAL.name || exceedsPlannedWake) {
             outboxProcessor.flushPending()
             return
         }
 
         when (action) {
             WakeAction.WAKE_IMMEDIATE, WakeAction.SCHEDULE_WAKE -> {
+                // Idempotent guard: do not schedule duplicate plan for same eventId + revision
+                val alreadyExists = existingPlans.any {
+                    it.revision == revision && it.state in setOf("PENDING", "SCHEDULED", "FIRING")
+                }
+                if (alreadyExists) {
+                    outboxProcessor.flushPending()
+                    return
+                }
                 val target = targetWakeAtMillis ?: System.currentTimeMillis()
                 val planId = UUID.randomUUID().toString()
                 val plan = WakePlanEntity(
@@ -273,14 +314,49 @@ class RestSessionManager(
 
     suspend fun reconcileOnStartupOrSystemChange() {
         val active = restSessionDao.getActiveSession() ?: return
+        val now = System.currentTimeMillis()
+        // Clean up any stale FIRING plans left over from process death/reboot mid-ring
+        val firingPlans = wakePlanDao.getFiringPlansForSession(active.id)
+        for (plan in firingPlans) {
+            wakePlanDao.upsertPlan(plan.copy(state = "EXPIRED"))
+            alarmExecutionTracker?.recordTerminated(
+                planId = plan.id,
+                revision = plan.revision,
+                status = AlarmExecutionTracker.STATUS_EXPIRED,
+                reason = "进程重启/系统变更清理遗留响铃状态",
+                sessionId = plan.sessionId,
+                planType = plan.planType,
+                targetAtMillis = plan.targetAtMillis,
+                nowMillis = now
+            )
+        }
+
         if (active.guardMode == GuardMode.REAL.name) {
-            val health = diagnostics?.inspect(dndController.inspectStatus())
+            val settings = settingsRepository?.settings?.firstOrNull() ?: AppSettings()
+            val dndStatus = dndController.inspectStatus()
+            val health = when {
+                healthProvider != null -> healthProvider.invoke(dndStatus)
+                diagnostics != null && settingsRepository != null ->
+                    diagnostics.inspectAndSyncVerification(settingsRepository, settings, dndStatus)
+                diagnostics != null ->
+                    diagnostics.inspect(dndStatus, settings = settings)
+                else -> null
+            }
             val disconnected = health != null && health.notificationListenerState != ListenerConnectionState.CONNECTED
-            if (disconnected && active.state != SessionState.DEGRADED.name) {
-                markSessionDegraded("检测到通知监听服务未连接，已自动退出本应用勿扰规则")
+            val exactAlarmRevoked = health != null && health.exactAlarm != CapabilityStatus.GRANTED
+            if ((disconnected || exactAlarmRevoked) && active.state != SessionState.DEGRADED.name) {
+                val reason = if (exactAlarmRevoked) {
+                    "检测到精确闹钟权限被撤销，已自动退出本应用勿扰规则"
+                } else {
+                    "检测到通知监听服务未连接，已自动退出本应用勿扰规则"
+                }
+                markSessionDegraded(reason)
+            } else if (!disconnected && !exactAlarmRevoked && active.state == SessionState.ACTIVE.name) {
+                // Re-assert own DND rule after reboot / package replace if healthy
+                dndController.enableOwnRule(active.id)
             }
             // Losing notification access must not lose the user's scheduled wake-up.
-            val errors = outboxProcessor.reconcileActiveSession(active.id, System.currentTimeMillis())
+            val errors = outboxProcessor.reconcileActiveSession(active.id, now)
             if (errors.isNotEmpty()) {
                 markSessionDegraded("重启/系统变更对账失败: ${errors.first()}")
             }

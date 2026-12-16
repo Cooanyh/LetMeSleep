@@ -73,6 +73,7 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
                             val plan = app.container.database.wakePlanDao().getPlanById(planId)
                             if (plan != null) {
                                 app.container.database.wakePlanDao().upsertPlan(plan.copy(state = "ACKNOWLEDGED"))
+                                app.container.alarmExecutionTracker.recordUserStopped(plan.id, plan.revision)
                                 app.container.restSessionManager.endActiveSession()
                             }
                         } finally {
@@ -92,14 +93,50 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
 
     internal suspend fun verifyAndFirePlan(context: Context, app: LetMeSleepApp, planId: String) {
         val db = app.container.database
-        val plan = db.wakePlanDao().getPlanById(planId) ?: return
-        val session = db.restSessionDao().getById(plan.sessionId) ?: return
-
-        // Verify session active, plan scheduled, and not premature
-        if (session.state !in setOf("ACTIVE", "DEGRADED", "RECOVERING")) return
-        if (plan.state != "SCHEDULED") return
-
+        val tracker = app.container.alarmExecutionTracker
         val now = System.currentTimeMillis()
+        val pm = context.getSystemService(PowerManager::class.java)
+        val screenInteractive = runCatching { pm?.isInteractive }.getOrNull()
+
+        val plan = db.wakePlanDao().getPlanById(planId) ?: return
+        tracker.recordSystemTriggered(
+            planId = plan.id,
+            revision = plan.revision,
+            sessionId = plan.sessionId,
+            planType = plan.planType,
+            targetAtMillis = plan.targetAtMillis,
+            screenInteractive = screenInteractive,
+            nowMillis = now
+        )
+
+        val session = db.restSessionDao().getById(plan.sessionId)
+        if (session == null || session.state !in setOf("ACTIVE", "DEGRADED", "RECOVERING")) {
+            tracker.recordTerminated(
+                planId = plan.id,
+                revision = plan.revision,
+                status = AlarmExecutionTracker.STATUS_IGNORED_STALE,
+                reason = "会话已结束或不存在 (state=${session?.state ?: "NONE"})",
+                sessionId = plan.sessionId,
+                planType = plan.planType,
+                targetAtMillis = plan.targetAtMillis,
+                nowMillis = now
+            )
+            return
+        }
+        if (plan.state != "SCHEDULED") {
+            tracker.recordTerminated(
+                planId = plan.id,
+                revision = plan.revision,
+                status = AlarmExecutionTracker.STATUS_IGNORED_STALE,
+                reason = "计划状态非 SCHEDULED (state=${plan.state})",
+                sessionId = plan.sessionId,
+                planType = plan.planType,
+                targetAtMillis = plan.targetAtMillis,
+                nowMillis = now
+            )
+            return
+        }
+
         if (now < plan.targetAtMillis - EARLY_TOLERANCE_MILLIS) {
             // Premature trigger: reschedule instead of ringing early
             app.container.outboxProcessor.enqueueSchedule(plan)
@@ -109,14 +146,29 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
 
         // Verify event revision & status if tied to an event
         if (plan.eventId != null) {
-            val event = db.eventDao().getEventById(plan.eventId) ?: return
-            if (event.revision != plan.revision || event.status in setOf("CANCELLED", "RESOLVED")) {
+            val event = db.eventDao().getEventById(plan.eventId)
+            if (event == null || event.revision != plan.revision || event.status in setOf("CANCELLED", "RESOLVED")) {
                 db.wakePlanDao().upsertPlan(plan.copy(state = "CANCELLED"))
+                tracker.recordTerminated(
+                    planId = plan.id,
+                    revision = plan.revision,
+                    status = AlarmExecutionTracker.STATUS_IGNORED_STALE,
+                    reason = "关联事件已取消、关闭或版本过期",
+                    sessionId = plan.sessionId,
+                    planType = plan.planType,
+                    targetAtMillis = plan.targetAtMillis,
+                    nowMillis = now
+                )
                 return
             }
         }
 
-        db.wakePlanDao().upsertPlan(plan.copy(state = "FIRING"))
+        // Atomically claim SCHEDULED -> FIRING to guarantee idempotency across concurrent triggers
+        val claimedRows = db.wakePlanDao().claimPlanForFiring(plan.id, plan.revision)
+        if (claimedRows == 0) {
+            return
+        }
+
         val fgsResult = runCatching {
             AlarmRingingService.start(
                 context = context,
@@ -126,11 +178,22 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
                 reason = plan.reason,
                 latestSafeWakeAtMillis = plan.latestSafeWakeAtMillis,
                 repeatCount = plan.repeatCount,
-                isTest = false
+                isTest = false,
+                revision = plan.revision
             )
         }
         if (fgsResult.isFailure) {
-            app.container.alarmSoundPlayer.startAlarmSound()
+            val playRes = runCatching { app.container.alarmSoundPlayer.startAlarmSound() }
+            if (playRes.isSuccess) {
+                tracker.recordAudioStarted(plan.id, plan.revision, System.currentTimeMillis())
+            } else {
+                tracker.recordAudioFailed(
+                    plan.id,
+                    plan.revision,
+                    playRes.exceptionOrNull()?.javaClass?.simpleName ?: "audio_fallback_failed",
+                    System.currentTimeMillis()
+                )
+            }
             showAlarmNotificationAndLaunch(
                 context = context,
                 notificationId = 2002,

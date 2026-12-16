@@ -14,11 +14,14 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.letmesleep.app.data.alarm.AlarmChannels
 import com.letmesleep.app.data.notification.LetMeSleepNotificationListenerService
+import com.letmesleep.app.data.settings.AppSettings
+import com.letmesleep.app.data.settings.AppSettingsRepository
 import com.letmesleep.app.domain.model.AiProviderStatus
 import com.letmesleep.app.domain.model.AppDndRuleStatus
 import com.letmesleep.app.domain.model.CapabilityStatus
+import com.letmesleep.app.domain.model.GuardReadinessEvaluator
+import com.letmesleep.app.domain.model.GuardReadinessInput
 import com.letmesleep.app.domain.model.ListenerConnectionState
-import com.letmesleep.app.domain.model.OverallHealth
 import com.letmesleep.app.domain.model.SystemHealthSnapshot
 
 class PermissionDiagnostics(
@@ -27,7 +30,10 @@ class PermissionDiagnostics(
 ) {
     fun inspect(
         appOwnedDndRuleStatus: AppDndRuleStatus = AppDndRuleStatus.DISABLED,
-        aiProviderStatus: AiProviderStatus = AiProviderStatus.NOT_CONFIGURED
+        aiProviderStatus: AiProviderStatus = AiProviderStatus.NOT_CONFIGURED,
+        settings: AppSettings = AppSettings(),
+        hasBlockingFault: Boolean = false,
+        blockingFaultReason: String? = null
     ): SystemHealthSnapshot {
         AlarmChannels.ensureChannels(context)
 
@@ -36,50 +42,71 @@ class PermissionDiagnostics(
         val exactAlarm = inspectExactAlarm()
         val fullScreenIntent = inspectFullScreenIntent()
         val dndAccess = inspectDndAccess()
-        val (channelReady, channelDetail) = AlarmChannels.inspectUrgentChannel(context)
+        val (channelReady, channelBypassDnd, channelDetail) = AlarmChannels.inspectUrgentChannelDetails(context)
 
-        val blocking = buildList {
-            when (listenerState) {
-                ListenerConnectionState.NOT_GRANTED -> add("未授予通知访问权限")
-                ListenerConnectionState.GRANTED_DISCONNECTED -> add("通知监听已授权但服务未连接")
-                ListenerConnectionState.CONNECTED -> Unit
-            }
-            if (postNotifications != CapabilityStatus.GRANTED) {
-                add("未授予通知发送权限 (POST_NOTIFICATIONS)")
-            }
-            if (exactAlarm != CapabilityStatus.GRANTED) {
-                add("精确闹钟权限不可用 (SCHEDULE_EXACT_ALARM)")
-            }
-            if (dndAccess != CapabilityStatus.GRANTED) {
-                add("未授予勿扰策略访问权限")
-            }
-            if (!channelReady) {
-                add(channelDetail)
-            }
-        }
-
-        val overall = when {
-            blocking.isEmpty() -> OverallHealth.HEALTHY
-            listenerState == ListenerConnectionState.NOT_GRANTED &&
-                postNotifications != CapabilityStatus.GRANTED &&
-                dndAccess != CapabilityStatus.GRANTED -> OverallHealth.UNKNOWN
-            else -> OverallHealth.DEGRADED
-        }
-
-        return SystemHealthSnapshot(
-            notificationListenerState = listenerState,
-            postNotifications = postNotifications,
-            exactAlarm = exactAlarm,
-            fullScreenIntent = fullScreenIntent,
-            dndPolicyAccess = dndAccess,
-            appOwnedDndRule = appOwnedDndRuleStatus,
-            alarmChannelReady = channelReady,
-            alarmChannelDetail = channelDetail,
-            aiProviderStatus = aiProviderStatus,
-            lastCapturedAtMillis = listenerTracker.lastCapturedAtMillis.value,
-            overallHealth = overall,
-            blockingReasons = blocking
+        val result = GuardReadinessEvaluator.evaluate(
+            GuardReadinessInput(
+                notificationListenerState = listenerState,
+                postNotifications = postNotifications,
+                exactAlarm = exactAlarm,
+                fullScreenIntent = fullScreenIntent,
+                dndPolicyAccess = dndAccess,
+                appOwnedDndRule = appOwnedDndRuleStatus,
+                alarmChannelReady = channelReady,
+                alarmChannelDetail = channelDetail,
+                alarmChannelBypassDnd = channelBypassDnd,
+                aiProviderStatus = aiProviderStatus,
+                lastCapturedAtMillis = listenerTracker.lastCapturedAtMillis.value,
+                lockscreenVerifiedAtMillis = settings.lockscreenAlarmVerifiedAtMillis,
+                dndVerifiedAtMillis = settings.dndAlarmVerifiedAtMillis,
+                savedCapabilityFingerprint = settings.verificationCapabilityFingerprint,
+                hasBlockingFault = hasBlockingFault,
+                blockingFaultReason = blockingFaultReason
+            )
         )
+        return result.snapshot
+    }
+
+    suspend fun inspectAndSyncVerification(
+        settingsRepository: AppSettingsRepository,
+        settings: AppSettings,
+        appOwnedDndRuleStatus: AppDndRuleStatus = AppDndRuleStatus.DISABLED,
+        aiProviderStatus: AiProviderStatus = AiProviderStatus.NOT_CONFIGURED,
+        hasBlockingFault: Boolean = false,
+        blockingFaultReason: String? = null
+    ): SystemHealthSnapshot {
+        AlarmChannels.ensureChannels(context)
+        val listenerState = inspectNotificationListener()
+        val postNotifications = inspectPostNotifications()
+        val exactAlarm = inspectExactAlarm()
+        val fullScreenIntent = inspectFullScreenIntent()
+        val dndAccess = inspectDndAccess()
+        val (channelReady, channelBypassDnd, channelDetail) = AlarmChannels.inspectUrgentChannelDetails(context)
+
+        val result = GuardReadinessEvaluator.evaluate(
+            GuardReadinessInput(
+                notificationListenerState = listenerState,
+                postNotifications = postNotifications,
+                exactAlarm = exactAlarm,
+                fullScreenIntent = fullScreenIntent,
+                dndPolicyAccess = dndAccess,
+                appOwnedDndRule = appOwnedDndRuleStatus,
+                alarmChannelReady = channelReady,
+                alarmChannelDetail = channelDetail,
+                alarmChannelBypassDnd = channelBypassDnd,
+                aiProviderStatus = aiProviderStatus,
+                lastCapturedAtMillis = listenerTracker.lastCapturedAtMillis.value,
+                lockscreenVerifiedAtMillis = settings.lockscreenAlarmVerifiedAtMillis,
+                dndVerifiedAtMillis = settings.dndAlarmVerifiedAtMillis,
+                savedCapabilityFingerprint = settings.verificationCapabilityFingerprint,
+                hasBlockingFault = hasBlockingFault,
+                blockingFaultReason = blockingFaultReason
+            )
+        )
+        if (result.shouldInvalidateVerifications) {
+            settingsRepository.invalidateAlarmVerifications()
+        }
+        return result.snapshot
     }
 
     internal fun inspectNotificationListener(): ListenerConnectionState {

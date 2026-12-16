@@ -17,7 +17,12 @@ data class EventDecisionOutcome(
     val validationStatus: String,
     val modelUsed: String,
     val decision: AiDecisionResponse,
-    val wakeResult: WakeCalculationResult?
+    val wakeResult: WakeCalculationResult?,
+    val tokenUsage: AiTokenUsage? = null,
+    val aiRequestAttempted: Boolean = false,
+    val aiSucceeded: Boolean = false,
+    val aiTimeoutOrRateLimit: Boolean = false,
+    val aiRetryCount: Int = 0
 )
 
 class EventAggregationEngine(
@@ -31,7 +36,8 @@ class EventAggregationEngine(
         currentRevisionProvider: () -> Int,
         priorRisk: EventRisk?,
         reliableNormalWakeAt: Instant?,
-        wakeConfig: WakeCalculationConfig
+        wakeConfig: WakeCalculationConfig,
+        budgetExceeded: Boolean = false
     ): EventDecisionOutcome {
         // Hard policies bypass AI for immediate wake or hard silence
         if (request.appliedStrategy == PolicyStrategy.ALWAYS_WAKE) {
@@ -96,80 +102,137 @@ class EventAggregationEngine(
             )
         }
 
-        val (finalDecision, validationStatus, modelUsed, completionDt, interventionDt) = if (!request.allowCloudAi) {
-            Quint(
-                fallbackAnalyzer.analyze(request, "该会话已设为禁止发送云端 AI，仅本地兜底分析"),
-                "LOCAL_ONLY",
-                "local-privacy",
-                null,
-                null
-            )
-        } else {
-            val aiResult = aiProvider.analyze(request)
+        var tokenUsage: AiTokenUsage? = null
+        var aiRequestAttempted = false
+        var aiSucceeded = false
+        var aiTimeoutOrRateLimit = false
+        var aiRetryCount = 0
 
-            // Discard stale AI result if newer message already bumped eventRevision
-            if (currentRevisionProvider() != request.eventRevision) {
-                val staleFallback = fallbackAnalyzer.analyze(request, "响应返回时事件版本已过期")
-                return EventDecisionOutcome(
-                    eventId = request.eventId,
-                    revision = request.eventRevision,
-                    accepted = false,
-                    validationStatus = "STALE_DISCARDED",
-                    modelUsed = (aiResult as? AiCallResult.Success)?.modelUsed ?: "none",
-                    decision = staleFallback,
-                    wakeResult = null
+        val (finalDecision, validationStatus, modelUsed, completionDt, interventionDt) = when {
+            !request.allowCloudAi -> {
+                Quint(
+                    fallbackAnalyzer.analyze(request, "该会话已设为禁止发送云端 AI，仅本地兜底分析"),
+                    "LOCAL_ONLY",
+                    "local-privacy",
+                    null,
+                    null
                 )
             }
+            budgetExceeded -> {
+                Quint(
+                    fallbackAnalyzer.analyze(request, "已达本轮会话 AI 调用预算上限，切换本地降级"),
+                    "BUDGET_EXCEEDED_FALLBACK",
+                    "local-budget",
+                    null,
+                    null
+                )
+            }
+            else -> {
+                aiRequestAttempted = true
+                val aiResult = aiProvider.analyze(request)
 
-            when (aiResult) {
-                is AiCallResult.Success -> {
-                    when (val checked = validator.validate(request, aiResult.response, priorRisk)) {
-                        is DecisionValidationResult.Valid ->
-                            Quint(checked.response, "VALID", aiResult.modelUsed, checked.completionDeadline, checked.interventionDeadline)
-                        is DecisionValidationResult.Invalid ->
-                            Quint(
-                                fallbackAnalyzer.analyze(request, checked.errors.joinToString("; ")),
-                                checked.status,
-                                "${aiResult.modelUsed}->fallback",
-                                null,
-                                null
-                            )
-                    }
-                }
-                is AiCallResult.Failure -> {
-                    Quint(
-                        fallbackAnalyzer.analyze(request, aiResult.reason),
-                        "FALLBACK",
-                        "local-fallback",
-                        null,
-                        null
+                // Discard stale AI result if newer message already bumped eventRevision
+                if (currentRevisionProvider() != request.eventRevision) {
+                    val staleFallback = fallbackAnalyzer.analyze(request, "响应返回时事件版本已过期")
+                    return EventDecisionOutcome(
+                        eventId = request.eventId,
+                        revision = request.eventRevision,
+                        accepted = false,
+                        validationStatus = "STALE_DISCARDED",
+                        modelUsed = (aiResult as? AiCallResult.Success)?.modelUsed ?: "none",
+                        decision = staleFallback,
+                        wakeResult = null,
+                        tokenUsage = (aiResult as? AiCallResult.Success)?.tokenUsage,
+                        aiRequestAttempted = true,
+                        aiSucceeded = aiResult is AiCallResult.Success,
+                        aiTimeoutOrRateLimit = (aiResult as? AiCallResult.Failure)?.isTimeoutOrRateLimit == true,
+                        aiRetryCount = when (aiResult) {
+                            is AiCallResult.Success -> aiResult.retryCount
+                            is AiCallResult.Failure -> aiResult.retryCount
+                        }
                     )
+                }
+
+                when (aiResult) {
+                    is AiCallResult.Success -> {
+                        tokenUsage = aiResult.tokenUsage
+                        aiRetryCount = aiResult.retryCount
+                        aiSucceeded = true
+                        when (val checked = validator.validate(request, aiResult.response, priorRisk)) {
+                            is DecisionValidationResult.Valid ->
+                                Quint(checked.response, "VALID", aiResult.modelUsed, checked.completionDeadline, checked.interventionDeadline)
+                            is DecisionValidationResult.Invalid ->
+                                Quint(
+                                    fallbackAnalyzer.analyze(request, checked.errors.joinToString("; ")),
+                                    checked.status,
+                                    "${aiResult.modelUsed}->fallback",
+                                    null,
+                                    null
+                                )
+                        }
+                    }
+                    is AiCallResult.Failure -> {
+                        aiTimeoutOrRateLimit = aiResult.isTimeoutOrRateLimit
+                        aiRetryCount = aiResult.retryCount
+                        Quint(
+                            fallbackAnalyzer.analyze(request, aiResult.reason),
+                            "FALLBACK",
+                            "local-fallback",
+                            null,
+                            null
+                        )
+                    }
                 }
             }
         }
 
+        // Ambiguous cancellation guard: never auto-cancel high-risk events on uncertain/untargeted messages
+        val latestMsgText = request.messages.lastOrNull()?.content.orEmpty()
+        val matchedActiveEvent = finalDecision.matchedEventId?.let { id ->
+            request.activeEvents.firstOrNull { it.eventId == id }
+        }
+        val targetIsHighRisk = matchedActiveEvent?.risk in setOf("HIGH", "CRITICAL") ||
+            priorRisk in setOf(EventRisk.HIGH, EventRisk.CRITICAL)
+        val isAmbiguousCancel = finalDecision.eventStatus in setOf(EventStatus.CANCELLED, EventStatus.RESOLVED) && (
+            (request.activeEvents.isNotEmpty() && finalDecision.matchedEventId == null) ||
+                (targetIsHighRisk && (
+                    finalDecision.confidence < 0.7 ||
+                        finalDecision.uncertainty.isNotEmpty() ||
+                        AMBIGUOUS_CANCEL_MARKERS.any { latestMsgText.contains(it, ignoreCase = true) }
+                    ))
+            )
+        val guardedDecision = if (isAmbiguousCancel) {
+            finalDecision.copy(
+                eventStatus = EventStatus.UPDATED,
+                requiresUser = if (targetIsHighRisk) TriState.YES else finalDecision.requiresUser,
+                reason = "${finalDecision.reason}（检测到模糊取消或他人转述，保留原高风险计划等待本人确认）"
+            )
+        } else {
+            finalDecision
+        }
+
         val adjustedDecision = when (request.appliedStrategy) {
             PolicyStrategy.LOW_ATTENTION -> {
-                if (finalDecision.risk !in setOf(EventRisk.CRITICAL, EventRisk.HIGH)) {
-                    finalDecision.copy(
+                if (guardedDecision.risk !in setOf(EventRisk.CRITICAL, EventRisk.HIGH)) {
+                    guardedDecision.copy(
                         requiresUser = TriState.NO,
-                        reason = "${finalDecision.reason}（命中 LOW_ATTENTION，低/中风险仅入摘要）"
+                        reason = "${guardedDecision.reason}（命中 LOW_ATTENTION，低/中风险仅入摘要）"
                     )
                 } else {
-                    finalDecision
+                    guardedDecision
                 }
             }
             PolicyStrategy.HIGH_ATTENTION -> {
-                if (finalDecision.requiresUser == TriState.UNKNOWN && finalDecision.risk != EventRisk.LOW) {
-                    finalDecision.copy(
+                if (guardedDecision.requiresUser == TriState.UNKNOWN && guardedDecision.risk != EventRisk.LOW) {
+                    guardedDecision.copy(
                         requiresUser = TriState.YES,
-                        reason = "${finalDecision.reason}（命中 HIGH_ATTENTION，不确定事项保守介入）"
+                        reason = "${guardedDecision.reason}（命中 HIGH_ATTENTION，不确定事项保守介入）"
                     )
                 } else {
-                    finalDecision
+                    guardedDecision
                 }
             }
-            else -> finalDecision
+            else -> guardedDecision
         }.let { decision ->
             when (request.sensitivityPreset) {
                 "CATCH_UP" -> {
@@ -227,7 +290,12 @@ class EventAggregationEngine(
                     withinAttentionWindow = false,
                     highlightInBriefing = false,
                     explanation = "事件已取消或解决，撤销相关唤醒计划"
-                )
+                ),
+                tokenUsage = tokenUsage,
+                aiRequestAttempted = aiRequestAttempted,
+                aiSucceeded = aiSucceeded,
+                aiTimeoutOrRateLimit = aiTimeoutOrRateLimit,
+                aiRetryCount = aiRetryCount
             )
         }
 
@@ -251,7 +319,12 @@ class EventAggregationEngine(
             validationStatus = validationStatus,
             modelUsed = modelUsed,
             decision = adjustedDecision,
-            wakeResult = wake
+            wakeResult = wake,
+            tokenUsage = tokenUsage,
+            aiRequestAttempted = aiRequestAttempted,
+            aiSucceeded = aiSucceeded,
+            aiTimeoutOrRateLimit = aiTimeoutOrRateLimit,
+            aiRetryCount = aiRetryCount
         )
     }
 
@@ -262,4 +335,11 @@ class EventAggregationEngine(
         val completion: OffsetDateTime?,
         val intervention: OffsetDateTime?
     )
+
+    companion object {
+        private val AMBIGUOUS_CANCEL_MARKERS = listOf(
+            "好像不用", "应该不用", "开玩笑", "逗你", "别人搞定",
+            "他已经", "她已经", "听说取消", "可能取消", "大概不用"
+        )
+    }
 }

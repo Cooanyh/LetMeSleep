@@ -59,7 +59,10 @@ class TestAlarmController(private val context: Context) {
 
     fun cancelTestAlarm() {
         val alarmManager = context.getSystemService(AlarmManager::class.java)
-        alarmManager?.cancel(buildTestPendingIntent())
+        val pi = buildTestPendingIntent()
+        alarmManager?.cancel(pi)
+        pi.cancel()
+        AlarmDispatchService.cancelPrepareIfRunning(context)
         _state.value = TestAlarmState(
             isScheduled = false,
             scheduledAtMillis = null,

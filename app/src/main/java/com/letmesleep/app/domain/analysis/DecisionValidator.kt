@@ -65,6 +65,11 @@ class DecisionValidator {
             errors.add("evidenceIds 包含未在请求中提供的消息ID")
         }
 
+        val candidateEventIds = request.activeEvents.map { it.eventId }.toSet()
+        if (!response.matchedEventId.isNullOrBlank() && response.matchedEventId !in candidateEventIds) {
+            errors.add("matchedEventId 不在本次请求提供的候选事件范围内")
+        }
+
         val evidenceSet = response.evidenceIds.toSet()
         if (!evidenceSet.containsAll(response.deadlineEvidenceIds)) {
             errors.add("deadlineEvidenceIds 必须是 evidenceIds 的子集")

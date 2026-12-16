@@ -1,7 +1,11 @@
 package com.letmesleep.app.feature.diagnostics
 
 import android.Manifest
+import android.app.NotificationManager
 import android.os.Build
+import com.letmesleep.app.data.alarm.AlarmRingingService
+import com.letmesleep.app.data.diagnostics.DiagnosticReportExporter
+import kotlinx.coroutines.flow.first
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
@@ -99,12 +103,17 @@ fun DiagnosticsScreen(
     fun refreshHealthAsync() {
         scope.launch {
             health = withContext(Dispatchers.IO) {
-                container.permissionDiagnostics.inspect(dndStatus, aiStatus)
+                container.permissionDiagnostics.inspectAndSyncVerification(
+                    settingsRepository = container.settingsRepository,
+                    settings = settings,
+                    appOwnedDndRuleStatus = dndStatus,
+                    aiProviderStatus = aiStatus
+                )
             }
         }
     }
 
-    LaunchedEffect(dndStatus, aiStatus) {
+    LaunchedEffect(dndStatus, aiStatus, settings) {
         refreshHealthAsync()
     }
     val testAlarmState by container.testAlarmController.state.collectAsState()
@@ -137,8 +146,8 @@ fun DiagnosticsScreen(
     val fsiOk = health.fullScreenIntent == CapabilityStatus.GRANTED ||
         health.fullScreenIntent == CapabilityStatus.NOT_APPLICABLE
     val dndOk = health.dndPolicyAccess == CapabilityStatus.GRANTED
-    val bypassDndBlocked = health.alarmChannelDetail.contains("允许绕过勿扰=false")
-    val channelOk = health.alarmChannelReady && !bypassDndBlocked
+    val bypassDndBlocked = health.alarmChannelReady && !health.alarmChannelBypassDnd
+    val channelOk = health.alarmChannelReady && health.alarmChannelBypassDnd
 
     val readyCount = listOf(nlsOk, postOk, exactOk, fsiOk, dndOk, channelOk).count { it }
     val readinessProgress by animateFloatAsState(
@@ -333,11 +342,15 @@ fun DiagnosticsScreen(
                                 if (!dndOk) {
                                     context.startActivity(container.permissionDiagnostics.dndPolicySettingsIntent())
                                 } else {
-                                    val (ok, msg) = AlarmChannels.requestEnableBypassDnd(context)
-                                    dndProbeNote = msg
-                                    refreshHealthAsync()
-                                    if (!ok) {
-                                        context.startActivity(container.permissionDiagnostics.alarmChannelSettingsIntent())
+                                    scope.launch {
+                                        val (ok, msg) = withContext(Dispatchers.IO) {
+                                            AlarmChannels.requestEnableBypassDnd(context)
+                                        }
+                                        dndProbeNote = msg
+                                        refreshHealthAsync()
+                                        if (!ok) {
+                                            context.startActivity(container.permissionDiagnostics.alarmChannelSettingsIntent())
+                                        }
                                     }
                                 }
                             }) {
@@ -402,7 +415,9 @@ fun DiagnosticsScreen(
                     Button(
                         onClick = {
                             container.testAlarmController.cancelTestAlarm()
+                            AlarmRingingService.stop(context)
                             container.alarmSoundPlayer.stopAlarmSound()
+                            context.getSystemService(NotificationManager::class.java)?.cancel(2001)
                             scope.launch {
                                 container.dndController.disableOwnRule()
                                 dndProbeNote = "已停止测试闹钟并关闭测试勿扰规则"
@@ -455,16 +470,23 @@ fun DiagnosticsScreen(
                 IosInsetDivider(startPaddingDp = 16)
                 IosSettingsRow(
                     icon = Icons.Default.CheckCircle,
-                    iconTint = if (settings.lockscreenAlarmVerifiedAtMillis > 0L) IosPalette.Green else IosPalette.LabelTertiary,
+                    iconTint = if (health.lockscreenAlarmVerified) IosPalette.Green else IosPalette.LabelTertiary,
                     title = "锁屏响铃人工核验",
-                    subtitle = if (settings.lockscreenAlarmVerifiedAtMillis > 0L) {
-                        "已确认于 ${timeFormat.format(Date(settings.lockscreenAlarmVerifiedAtMillis))}"
-                    } else {
-                        "尚未核验：请锁屏等待闹钟响铃后点击确认"
+                    subtitle = when {
+                        health.lockscreenAlarmVerified && settings.lockscreenAlarmVerifiedAtMillis > 0L ->
+                            "已确认于 ${timeFormat.format(Date(settings.lockscreenAlarmVerifiedAtMillis))}"
+                        settings.lockscreenAlarmVerifiedAtMillis > 0L ->
+                            "权限或渠道已变化，原核验已失效，请重新验证"
+                        else -> "尚未核验：请锁屏等待闹钟响铃后点击确认"
                     },
                     trailing = {
                         TextButton(onClick = {
-                            scope.launch { container.settingsRepository.markAlarmVerified(lockscreen = true) }
+                            scope.launch {
+                                container.settingsRepository.markAlarmVerified(
+                                    lockscreen = true,
+                                    capabilityFingerprint = health.capabilityFingerprint
+                                )
+                            }
                         }) {
                             Text("已听到", color = IosPalette.AccentBlue)
                         }
@@ -473,16 +495,23 @@ fun DiagnosticsScreen(
                 IosInsetDivider(startPaddingDp = 16)
                 IosSettingsRow(
                     icon = Icons.Default.DoNotDisturbOn,
-                    iconTint = if (settings.dndAlarmVerifiedAtMillis > 0L) IosPalette.Green else IosPalette.LabelTertiary,
+                    iconTint = if (health.dndAlarmVerified) IosPalette.Green else IosPalette.LabelTertiary,
                     title = "勿扰下响铃人工核验",
-                    subtitle = if (settings.dndAlarmVerifiedAtMillis > 0L) {
-                        "已确认于 ${timeFormat.format(Date(settings.dndAlarmVerifiedAtMillis))}"
-                    } else {
-                        "尚未核验：请开启勿扰测试后确认听到铃声"
+                    subtitle = when {
+                        health.dndAlarmVerified && settings.dndAlarmVerifiedAtMillis > 0L ->
+                            "已确认于 ${timeFormat.format(Date(settings.dndAlarmVerifiedAtMillis))}"
+                        settings.dndAlarmVerifiedAtMillis > 0L ->
+                            "权限或渠道已变化，原核验已失效，请重新验证"
+                        else -> "尚未核验：请开启勿扰测试后确认听到铃声"
                     },
                     trailing = {
                         TextButton(onClick = {
-                            scope.launch { container.settingsRepository.markAlarmVerified(dnd = true) }
+                            scope.launch {
+                                container.settingsRepository.markAlarmVerified(
+                                    dnd = true,
+                                    capabilityFingerprint = health.capabilityFingerprint
+                                )
+                            }
                         }) {
                             Text("已听到", color = IosPalette.AccentBlue)
                         }
@@ -544,6 +573,47 @@ fun DiagnosticsScreen(
                         )
                     }
                 }
+            }
+        }
+        item {
+            IosGroupedSection(
+                header = "系统后台与 OEM 限制（需人工确认）",
+                footer = "Android 公开 API 无法准确读取 vivo/OriginOS 的「允许后台高耗电」「自启动」「关联启动」和「锁屏显示/后台弹出界面」状态。系统强行停止（Force Stop）后应用无法自动恢复。"
+            ) {
+                IosSettingsRow(
+                    icon = Icons.Default.Warning,
+                    iconTint = IosPalette.Amber,
+                    title = "打开应用信息页检查后台与自启动",
+                    subtitle = "建议开启：允许后台高耗电、自启动、锁屏显示、后台弹出界面",
+                    showChevron = true,
+                    onClick = { context.startActivity(container.permissionDiagnostics.appDetailsIntent()) }
+                )
+                IosInsetDivider(startPaddingDp = 16)
+                IosSettingsRow(
+                    icon = Icons.Default.Refresh,
+                    iconTint = IosPalette.IceBlue,
+                    title = "生成脱敏故障诊断报告（仅本地保存）",
+                    subtitle = dndProbeNote.ifBlank { "导出权限状态、闹钟执行记录与采集缺口，不含正文/联系人/密钥" },
+                    showChevron = true,
+                    onClick = {
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                val executions = container.database.alarmExecutionDao().getRecent(30)
+                                val gaps = container.database.coverageGapDao().observeRecent().first()
+                                val report = DiagnosticReportExporter.buildReport(
+                                    health = health,
+                                    executions = executions,
+                                    gaps = gaps
+                                )
+                                DiagnosticReportExporter.exportToLocalFile(context, report)
+                            }
+                            dndProbeNote = result.fold(
+                                onSuccess = { file -> "已本地导出脱敏报告：${file.name}" },
+                                onFailure = { err -> "导出失败：${err.javaClass.simpleName}" }
+                            )
+                        }
+                    }
+                )
             }
         }
     }
