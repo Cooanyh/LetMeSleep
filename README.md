@@ -5,12 +5,12 @@
   <p>为 Android 设计的休息值守助手，支持夜间睡眠、短时小憩和醒后简报。</p>
   <p>
     <img alt="Android 8.0 及以上" src="https://img.shields.io/badge/Android-8.0%2B-28785A">
-    <img alt="测试版 0.3.0" src="https://img.shields.io/badge/Beta-0.3.0-6752C3">
+    <img alt="测试版 0.3.1" src="https://img.shields.io/badge/Beta-0.3.1-6752C3">
     <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.1.20-7054BA">
     <img alt="Jetpack Compose" src="https://img.shields.io/badge/UI-Jetpack%20Compose-285DA9">
   </p>
   <p>
-    <a href="https://static.coren.xin/letmesleep/LetMeSleep-0.3.0-beta.apk"><strong>下载 Android 测试版</strong></a> ·
+    <a href="https://static.coren.xin/letmesleep/releases/LetMeSleep-0.3.1-beta.apk"><strong>下载 Android 测试版</strong></a> ·
     <a href="https://static.coren.xin/letmesleep/index.html">体验交互演示</a> ·
     <a href="https://static.coren.xin/letmesleep/wake.mp4">观看 52 秒视频</a> ·
     <a href="https://github.com/Cooanyh/LetMeSleep/issues">反馈问题</a>
@@ -42,7 +42,7 @@
 
 ## 第一次使用
 
-1. **安装并检查权限。** 下载 [v0.3.0 Beta](https://static.coren.xin/letmesleep/LetMeSleep-0.3.0-beta.apk)，打开「设置 → 权限与响铃诊断」，按需检查通知访问、通知发送、精确闹钟、全屏提醒与勿扰权限。
+1. **安装并检查权限。** 下载 [v0.3.1 Beta](https://static.coren.xin/letmesleep/releases/LetMeSleep-0.3.1-beta.apk)，打开「设置 → 权限与响铃诊断」，按需检查通知访问、通知发送、精确闹钟、全屏提醒与勿扰权限。
 2. **选择消息来源。** 在「消息监听来源」中选择微信或 QQ。需要时，可按应用、会话或发信人调整唤醒策略。使用云端分析前，请先配置服务并确认发送范围。
 3. **先用影子模式。** 选择夜间睡眠或短时小憩，观察消息如何归档、何时建议唤醒。影子模式只模拟判断，不自动开启勿扰或响铃。
 4. **验证后再开启真实值守。** 检查闹钟音量和后台耗电设置，实际锁屏测试响铃。确认诊断通过后，开启「真实值守」并开始休息。
@@ -55,16 +55,16 @@
 | --- | --- |
 | Android | 8.0 及以上（API 26+） |
 | 包名 | <code>com.letmesleep.app</code> |
-| 版本 | <code>0.3.0</code>（versionCode 2） |
-| 下载大小 | 14,364,784 字节，约 14.4 MB |
-| APK SHA-256 | <code>22d6046dcb338c4a91bc4ce37402aa2aee6ba6862e4ee0d7d400e8d3ac5d8d04</code> |
+| 版本 | <code>0.3.1</code>（versionCode 3） |
+| 下载大小 | 14,381,224 字节，约 14.4 MB |
+| APK SHA-256 | <code>fd105b8c9dda30aae920dfe54e2e6afe087070b97f3166d6a739536c5bcbfbc9</code> |
 
-当前通过官网分发，暂不支持应用内更新。如果内置浏览器拦截下载，请用系统浏览器打开官网。已安装 Debug 版或自行签名版本时，签名差异可能阻止覆盖安装。卸载会清除本地数据，请先保存重要信息。
+0.3.1 起可在「设置 → 检查更新」手动检查并下载新版，安装前会校验安装包，休息会话期间无法下载安装。0.3.0 用户需先从官网手动覆盖安装 0.3.1。如果内置浏览器拦截下载，请用系统浏览器打开官网。已安装 Debug 版或自行签名版本时，签名差异可能阻止覆盖安装。卸载会清除本地数据，请先保存重要信息。
 
 用 PowerShell 核对安装包：
 
 ~~~powershell
-Get-FileHash -Algorithm SHA256 .\LetMeSleep-0.3.0-beta.apk
+Get-FileHash -Algorithm SHA256 .\LetMeSleep-0.3.1-beta.apk
 ~~~
 
 </details>
@@ -77,6 +77,8 @@ Get-FileHash -Algorithm SHA256 .\LetMeSleep-0.3.0-beta.apk
 - **唤醒边界**　AI 提供事件判断，本地规则和调度器决定是否响铃。强行停止、关机、后台冻结及权限变化都可能使提醒失效。详见[设备测试清单](docs/qa/DEVICE_TEST_CHECKLIST.md)。
 
 ## 开发与构建
+
+**源码版本提示**　当前公开主分支仍为 0.3.0，官网 0.3.1 安装包含应用内更新功能，相关源码尚未合入主分支。
 
 项目采用 Kotlin、Jetpack Compose、Room、DataStore 和 Coroutines。准备 JDK 17 或 21、Android SDK Platform 35 及对应构建工具。在 Android Studio 中打开仓库根目录并完成 Gradle 同步，或使用随仓库提供的 Gradle Wrapper。
 
