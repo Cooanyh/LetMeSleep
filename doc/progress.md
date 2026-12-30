@@ -1,3 +1,7 @@
+## 0.3.0 Beta 公开文档
+
+已补充下载入口、模拟器截图、权限与使用限制，设备测试记录已脱敏。后续仍需在目标机型上复核熄屏响铃。
+
 # 熄屏闹钟排查 · 2026-12-16
 
 - vivo V2309A 将前台优先级测试广播标记为 DEFERRED，延迟 32.24 秒，ADB 亮屏后才响铃，用户已停止。
@@ -45,7 +49,7 @@
 # 白天真机复测与误唤醒优化 · 2026-12-16 13:25
 
 1. **历史基线说明（昨晚 8 小时实测 2 例误唤醒优化，83 项基线）**：曾针对过往 8 小时使用记录中的 2 例误唤醒优化 `UiFormatters.formatUrgencyLabel`、`OpenAiCompatibleAiProvider` 提示词、`WakeTimeCalculator` 与 `BriefingScreen`，该阶段 `testDebugUnitTest` 为 **18 套件 83 项全通过**，APK SHA-256 = `108E8C4D92BA749CA04C525CAD31D39D9722A6C025B8D158DF553DDA72AF9FF4`。该 8 小时使用记录与正式「8 小时连续可靠性测试（`#19`，`NOT EXECUTED`）」区分记录。
-2. **此前真机安装与 v1→v2 迁移记录**：曾通过 `adb install -r` 安装至 vivo V2309A (`DEVICE_SERIAL`)，完成 Room v1→v2 非破坏性迁移（`PRAGMA user_version=2`）；当前工程已进一步升级至 Room `v3`（非破坏性 `MIGRATION_2_3`），待新一轮真机安装验收（`#16b` `NOT EXECUTED`）。
+2. **此前真机安装与 v1→v2 迁移记录**：曾通过 `adb install -r` 安装至 vivo V2309A，完成 Room v1→v2 非破坏性迁移（`PRAGMA user_version=2`）；当前工程已进一步升级至 Room `v3`（非破坏性 `MIGRATION_2_3`），待新一轮真机安装验收（`#16b` `NOT EXECUTED`）。
 3. **此前真机实测与当前复测状态对照**（详见 `docs/qa/DEVICE_TEST_CHECKLIST.md`）：
    - **#16a 应用更新后监听恢复**：`PASS`（NLS `user 0` 实时在线，渠道 `mImportance=4, mBypassDnd=true`）；**#16b Room v2→v3 迁移与活动会话闹钟恢复**：`NOT EXECUTED`。
    - **#1 / #2 锁屏与 5 分钟以上熄屏响铃**：`PARTIAL`（此前 60s 普通测试仅验证到 `SESSION_END` 路径与无残留服务；真实 DND 穿透、全屏 UI、5m/30m 深度熄屏与最新 `v3` 构建仍待复测）。
@@ -67,9 +71,9 @@
 
 ## 当前验证状态（本地单测 + 白天授权真机部分验收）
 - `testDebugUnitTest`：**25 套件 130 项测试全部通过**（0 失败，0 跳过）。
-- `assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk` SHA-256 = `E5C090FA8021CAD9BB374A042A6D629A23C617FE6EFE0751C82D7303451F3C46`（已通过 `adb -P 5055 -s DEVICE_SERIAL install -r` 安装，设备端 `sha256sum` 完全一致）。
+- `assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk` SHA-256 = `E5C090FA8021CAD9BB374A042A6D629A23C617FE6EFE0751C82D7303451F3C46`（已通过 `adb -P 5055 -s <DEVICE_SERIAL> install -r` 安装，设备端 `sha256sum` 完全一致）。
 - `lintDebug`：**0 错误，87 警告**（主要为既有 `GradleDependency` 54 与 `UseKtx` 18 等，无新增 error）。
-- **白天授权真机实测结果（2026-12-16 17:34–17:53，vivo V2309A `DEVICE_SERIAL`）**：
+- **白天授权真机实测结果（2026-12-16 17:34–17:53，vivo V2309A）**：
   - **#16a（`PASS`）**：Room `v2→v3` 非破坏性迁移成功（`PRAGMA user_version=3`，既有表记录完整保留并新增 `persistent_followups` 与 `(planId, revision)` 唯一索引），NLS `user 0` 在线。
   - **#1 / #4 探针（`PARTIAL`）**：「10秒后测试闹钟 + 立即熄屏」与「真实勿扰下10秒响铃测试 + 立即熄屏」均成功触发 `Dozing -> Awake`、锁屏弹出 `RingingActivity`、`USAGE_ALARM` 播放与 `GAIN_TRANSIENT_EXCLUSIVE` 焦点，滑动停止后 `AlarmRingingService` 无残留；附带观察到若仅划掉 `RingingActivity` 未点击诊断页「停止/取消」，`probe-test` 规则仍保持激活直到点击「停止/取消」（待评估改进）。独立 60s 非勿扰、5m/30m 熄屏与 60m 真实勿扰尚未执行。
   - **#14（`PASS`）**：`NAP|REAL|ACTIVE` 会话（`e392df96`）期间强杀进程（`PID 23717 -> 7925`），`17:47:34` 自动重排 `TRIGGER_WAKE_PLAN`，会话与 `WakePlan` / `alarm_execution_records` 无重复、无丢失。
@@ -104,8 +108,8 @@
 - `testDebugUnitTest`：**29 套件 152 项测试全部通过**（0 失败，0 跳过；含 `PillowPostGeneratorAndValidatorTest`、`PillowPostRepositoryAndManagerTest` 与 `DatabaseMigrationContractTest` v1→v4 迁移校验）。
 - `assembleDebug`：构建成功，`app/build/outputs/apk/debug/app-debug.apk`（21,979,110 字节）SHA-256 = `46A0E623655B040A1DD38134FF1A86443D872A882CAF94B3448FE0B292C90078`。
 - `lintDebug`：**0 错误，90 警告**。
-- **vivo V2309A (`DEVICE_SERIAL`) 真机安装与视觉验收**：
-  - 通过 `adb -P 5055 -s DEVICE_SERIAL install -r` 安装成功；Room `v3 → v4` 非破坏性迁移验证通过（`PRAGMA user_version = 4`，既有 14 条 `rest_sessions` 完整保留并自动生成 14 条本地 `briefing_issues`）。
+- **vivo V2309A 真机安装与视觉验收**：
+  - 通过 `adb -P 5055 -s <DEVICE_SERIAL> install -r` 安装成功；Room `v3 → v4` 非破坏性迁移验证通过（`PRAGMA user_version = 4`，既有 14 条 `rest_sessions` 完整保留并自动生成 14 条本地 `briefing_issues`）。
   - 首轮截屏定位并修复 5 项视觉/细节问题：报头「夜刊」印章与「报」字重叠、矢量月星装饰按 px 绘制过小、顶栏版别重复、缺口文本残留 `(session=...)` 内部 ID、日间纸张主题下系统状态栏图标反色适配。
   - 二次真机复测截屏验证通过：夜间油墨真实会话刊、日间纸张（`#F5F0E6`）完整样报（报头/导读/头条/时间线/短讯/待办/手记/报尾）及「历史报刊档案馆」均渲染清晰、无重叠或漏字段；另需在后续白天人工实测中覆盖真实 AI 编辑接口响应及锁屏/后台结束自动流转场景。
 
@@ -131,10 +135,10 @@
    - 严格按同 `conversationId` + 主题/原事件匹配且仅在存在 `lastEvaluatedAtMillis` 之后新更新时生成 `【后续报道】`（明确禁止跨应用/跨群按昵称匹配）；支持点击 `"查看前期报道"` 跳转前期刊物及在详情/待办行一键取消持续关注。
 
 ## 验证状态（本地构建、单测、Lint 与真机安装视觉验收）
-- `assembleDebug`：构建成功，[app-debug.apk](../app/build/outputs/apk/debug/app-debug.apk)（`22,588,834` 字节）SHA-256 = `DD69BDEB2537AA88143EA00B5E3221EA63C1ABF401B46601008ECCE3BFAD2D34`（已通过 `adb -P 5055 -s DEVICE_SERIAL install -r` 安装至 vivo V2309A，设备端 `sha256sum` 一致）。
+- `assembleDebug`：构建成功，`app-debug.apk`（`22,588,834` 字节）SHA-256 = `DD69BDEB2537AA88143EA00B5E3221EA63C1ABF401B46601008ECCE3BFAD2D34`（已通过 `adb -P 5055 -s <DEVICE_SERIAL> install -r` 安装至 vivo V2309A，设备端 `sha256sum` 一致）。
 - `testDebugUnitTest`：**30 套件 161 项测试全部通过**（0 失败，0 跳过；含新增 `PillowPostPhase2RegressionTest` 9 项综合测试，覆盖全部 18 个合成场景与 P0/P1/P2 契约）。
 - `lintDebug`：**0 错误，91 警告**。
-- **真机实机视觉验收（vivo V2309A `DEVICE_SERIAL`）**：
+- **真机实机视觉验收（vivo V2309A）**：
   - 首轮真机截屏定位并立即修复 3 项细节问题：报头单行中 `夜间睡眠版` 被截断为 `夜…` 改回双行无截断紧凑元数据、样报点击消息依据提示 `(0)` 补充示例原始消息展示、档案馆三栏标签与「选日期」对齐并消除换行空白。
   - 二轮/三轮真机截屏核对真实历史刊 `总第008期` 时发现旧版兜底原因残留 `(resolutionEvidenceIds ...)`，补充正文字段清洗与历史展示过滤并完成复测。
   - 最终实机截屏验证通过：真实历史刊（`总第007期 憩刊`）、日间纸张/夜间油墨创刊样报首屏、可展开消息依据弹窗及「历史报刊档案馆」三栏单行布局均渲染清晰、无重叠或截断；真实云端 AI 编辑接口响应及新自然睡醒/响铃流转待实网与白天人工实测进一步覆盖。
@@ -148,7 +152,7 @@
 # 枕边报第三阶段 · 新闻编辑能力、真实出刊质量与沉浸式阅读体验（2026-12-16 夜间静默开发）
 
 ## 本轮发现的第二阶段遗留问题与根因
-1. **新闻标题生成偏上游标签拼接**：`LocalBriefingGenerator` 此前仅作前缀剥离与生硬截断，遇到上游 `title` 为联系人昵称（如 `Coren`）、群名（如 `软件工程一班群`）或应用名（如 `微信`）时会直接当作头条标题，且无法对内容受限/极短寒暄保守降级。
+1. **新闻标题生成偏上游标签拼接**：`LocalBriefingGenerator` 此前仅作前缀剥离与生硬截断，遇到上游 `title` 为联系人昵称（如 `Alex`）、群名（如 `课程群`）或应用名（如 `微信`）时会直接当作头条标题，且无法对内容受限/极短寒暄保守降级。
 2. **值守分析理由直接渗入新闻正文**：`ev.reason` 与唤醒决策中的内部术语（如 `建议尽快醒来处理`、`命中高风险规则`、`AI判定风险较高`、`本地兜底分析`、`IMMEDIATE` 等）可能直接拼接进报道正文，缺少与原始事实、醒后行动提示的严格边界。
 3. **单维关键词分类误判风险**：分类同时参考 `ev.reason` 与文本关键词，导致诸如 `"建议提前准备"`、`"可以取消订阅"`、`"回家以后处理"` 存在触发错误变更类型或领域误判的隐患。
 4. **中文标题断行与跨栏重复**：长标题未保护 `今日`/`15时`/时间数字/英文标识等原子词组，窄屏下易出现孤立末字（如 `"今\n日15时"`）；创刊样报与导读仍存在部分截止时间复述和概览统计未分拆（正式报道 vs 短讯）问题。
@@ -171,10 +175,10 @@
    - 在 [BriefingGenerationManager.kt](../app/src/main/java/com/letmesleep/app/data/briefing/BriefingGenerationManager.kt) 新增 `recordFollowUpProgress` 更新 `PersistentFollowUpEntity.lastEvaluatedSessionId`；前期历史报刊正文保持不可变快照，UI 仅在后期已刊出对应 `后续报道` 时按 `PersistentFollowUpEntity` 展示前往后续期刊跳转条（若后续期刊已删除则自动安全隐藏）。
 
 ## 验证状态（本地全量测试、构建、Lint 与真机视觉验收）
-- `assembleDebug`：构建成功，[app-debug.apk](../app/build/outputs/apk/debug/app-debug.apk)（`21,952,453` 字节）SHA-256 = `E8E17DACD0221152946C519B12072387AD03FC1B25FAA286F9F70D6F2DEA9E20`。
+- `assembleDebug`：构建成功，`app-debug.apk`（`21,952,453` 字节）SHA-256 = `E8E17DACD0221152946C519B12072387AD03FC1B25FAA286F9F70D6F2DEA9E20`。
 - `testDebugUnitTest`：**31 套件 169 项测试全部通过**（`0 failures`, `0 errors`, `0 skipped`），包含既有 [PillowPostPhase2RegressionTest.kt](../app/src/test/java/com/letmesleep/app/domain/briefing/PillowPostPhase2RegressionTest.kt) 全部通过及新增 [PillowPostPhase3RegressionTest.kt](../app/src/test/java/com/letmesleep/app/domain/briefing/PillowPostPhase3RegressionTest.kt) 8 项综合回归测试。
 - `lintDebug`：**0 错误，92 警告**。
-- **真机安装与视觉验收（vivo V2309A `DEVICE_SERIAL`，`1260×2800` / `560dpi` = `360×800dp`）**：
+- **真机安装与视觉验收（vivo V2309A，`1260×2800` / `560dpi` = `360×800dp`）**：
   - 首轮真机实测定位并立即修复 2 项真实问题：
     1. [PillowPostComponents.kt](../app/src/main/java/com/letmesleep/app/feature/report/PillowPostComponents.kt) 中 `remember { derivedStateOf { ... isImmersiveMode } }` 捕获了初始 `false` 值导致下滑后沉浸浮动条未显现，改用 `rememberUpdatedState(isImmersiveMode)` 并增加 `.navigationBarsPadding()` 防手势条遮挡。
     2. [ChineseHeadlineFormatter.kt](../app/src/main/java/com/letmesleep/app/domain/briefing/ChineseHeadlineFormatter.kt) 为次级标题补充 `"聚餐"` 等常用双字词组原子保护，消除 `"林同学询问周六聚\n餐时间与地点偏好"` 跨行拆词。

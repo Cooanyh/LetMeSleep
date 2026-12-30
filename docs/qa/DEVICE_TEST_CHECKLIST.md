@@ -1,7 +1,7 @@
 # LetMeSleep MVP 真机与稳定性测试清单（T0–T4）
 
 - 版本：v0.2.0-mvp
-- 目标测试机：**vivo V2309A (`PD2309`)**，序列号 `DEVICE_SERIAL`，系统 **Android 17 (API 37)**
+- 目标测试机：**vivo V2309A (`PD2309`)**，系统 **Android 17 (API 37)**
 - 本地构建与单测状态：已通过 `assembleDebug`、`testDebugUnitTest`（25 套件 130 项全通过）、`lintDebug`（0 错误，87 警告），Room v3 非破坏性迁移已就绪
 - 统一状态枚举：`PASS` / `PARTIAL` / `FAIL` / `BLOCKED` / `NOT EXECUTED`
 
@@ -61,7 +61,7 @@
 
 ## 4. P0 修复后真机复测记录（2026-12-16 00:20）
 
-- **安装与启动**：`adb -s DEVICE_SERIAL install -r app-debug.apk` 成功（`Success`），`MainActivity` 正常启动。
+- **安装与启动**：`adb -s <DEVICE_SERIAL> install -r app-debug.apk` 成功（`Success`），`MainActivity` 正常启动。
 - **通知监听服务 (NLS)**：`dumpsys notification` 确认 `LetMeSleepNotificationListenerService` 已授权并绑定 `user 0`。
 - **精确闹钟与通知渠道**：`SCHEDULE_EXACT_ALARM` 为 `allow`；`letmesleep_alarm_urgent` 为 `mImportance=4`，`mBypassDnd=false`（vivo 系统上已有渠道需用户在渠道设置中手动开启「勿扰时允许打扰」）。
 - **全屏弹窗 / 后台弹出权限观察**：`appops` 显示 `USE_FULL_SCREEN_INTENT` 为 `default`（曾有系统拒绝记录），`SYSTEM_ALERT_WINDOW` 为 `default`，需在 vivo 应用信息页开启「锁屏显示 / 后台弹出界面」后复测。
