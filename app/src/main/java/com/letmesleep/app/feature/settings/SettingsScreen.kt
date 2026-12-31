@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.letmesleep.app.AppContainer
 import com.letmesleep.app.AppSubpage
 import com.letmesleep.app.BuildConfig
+import com.letmesleep.app.feature.update.UpdateDialog
 import com.letmesleep.app.data.ai.AiProviderPresets
 import com.letmesleep.app.data.settings.AppSettings
 import com.letmesleep.app.domain.analysis.UserProfileContext
@@ -48,6 +49,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = IosTheme.colors
+    var showUpdate by remember { mutableStateOf(false) }
+    if (showUpdate) UpdateDialog(container) { showUpdate = false }
     val settings by container.settingsRepository.settings.collectAsState(initial = AppSettings())
     val aiStatus by container.aiProvider.status.collectAsState()
     val dndStatus by container.dndController.ruleStatus.collectAsState()
@@ -200,6 +203,8 @@ fun SettingsScreen(
                     showChevron = true,
                     onClick = { onOpenSubpage(AppSubpage.SettingsSimulator) }
                 )
+                IosInsetDivider()
+                IosSettingsRow(icon = Icons.Default.Info, iconTint = colors.sleepIndigo, title = "检查更新", valueText = "v${BuildConfig.VERSION_NAME}", showChevron = true, onClick = { showUpdate = true })
                 IosInsetDivider()
                 IosSettingsRow(
                     icon = Icons.Default.Info,
